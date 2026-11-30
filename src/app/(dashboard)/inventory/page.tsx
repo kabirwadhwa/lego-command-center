@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import StockTabs from "@/components/StockTabs";
+import { after } from "next/server";
+import { maybeAutoSync } from "@/services/sheetSync/autoSync";
 import { LocationManager, LocationSelect } from "@/components/LocationControls";
 import {
   ArrowUpDown,
@@ -171,6 +173,25 @@ export default async function InventoryPage({
   const locationNames = locationList.map((l) => l.name);
   const canEdit = user.role !== "VIEWER";
 
+  // Google Sheet mirror: status breakdown of on-hand stock + background auto-sync when due
+  const [sheetCfg, sheetStatus] = await Promise.all([
+    prisma.sheetSync.findUnique({ where: { id: "default" } }),
+    prisma.purchaseItem.groupBy({
+      by: ["availabilityStatus"],
+      where: { purchase: { source: "SHEET" }, qtyRemaining: { gt: 0 } },
+      _sum: { qtyRemaining: true },
+    }),
+  ]);
+  if (sheetCfg && sheetCfg.autoSyncMinutes > 0) after(() => maybeAutoSync());
+  const statusLabel: Record<string, string> = {
+    AVAILABLE: "For sale",
+    UNSET: "No status",
+    DISPLAY: "Display",
+    BLOCKED: "Blocked",
+    HOLD: "Hold",
+    LISTED_EXTERNAL: "Listed external",
+  };
+
   const fmt = (val: string | number | object | Prisma.Decimal | unknown) => {
     return new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" }).format(Number(val));
   };
@@ -236,6 +257,16 @@ export default async function InventoryPage({
               <span>Import CSV</span>
             </Link>
             <Link
+              href="/inventory/sheet-sync"
+              title={sheetCfg?.lastSyncAt ? `Last sync ${sheetCfg.lastSyncAt.toLocaleString()}` : "Not synced yet"}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-white border border-emerald-300 text-emerald-700 dark:bg-slate-900 hover:bg-emerald-50 rounded-lg shadow-sm transition-colors"
+            >
+              <span>Google Sheet sync</span>
+              <span className="font-medium text-[10px] opacity-70">
+                {sheetCfg?.lastSyncAt ? sheetCfg.lastSyncAt.toLocaleDateString() : "off"}
+              </span>
+            </Link>
+            <Link
               href="/purchases"
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm transition-colors"
             >
@@ -267,6 +298,19 @@ export default async function InventoryPage({
           <span className="block text-lg font-black text-slate-900 dark:text-white">{locationList.length}</span>
         </div>
       </div>
+
+      {sheetStatus.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-500">
+          <span className="uppercase tracking-widest text-[10px]">Sheet status of stock on hand:</span>
+          {sheetStatus
+            .sort((a, b) => (b._sum.qtyRemaining ?? 0) - (a._sum.qtyRemaining ?? 0))
+            .map((g) => (
+              <span key={g.availabilityStatus ?? "none"} className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                {statusLabel[g.availabilityStatus ?? "UNSET"] ?? g.availabilityStatus}: {g._sum.qtyRemaining ?? 0}
+              </span>
+            ))}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2 text-xs font-semibold">
         {[["", "All locations"], ...[...byLocation.keys()].sort().map((k) => [k, k === "__none" ? "No location" : k])].map(([key, label]) => {

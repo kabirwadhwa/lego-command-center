@@ -281,6 +281,8 @@ model Purchase {
   shippingCost Decimal        @db.Decimal(12, 2) @default(0.00)
   importFees   Decimal        @db.Decimal(12, 2) @default(0.00)
   notes        String?
+  externalRef  String?        @unique // e.g. Google Sheet LotID ("2026-AZ-034")
+  source       String?        // null = created in the tool, "SHEET" = mirrored from Google Sheet
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
@@ -299,6 +301,31 @@ model PurchaseItem {
   unitCost           Decimal          @db.Decimal(12, 2)
   receivedQuantity   Int              @default(0) // Units physically received into stock so far
   lastReceivedAt     DateTime?
+  // Mirrored lot-line attributes (Google Sheet LOTS tab)
+  externalRef        String?          @unique
+  availabilityStatus String?          // AVAILABLE | BLOCKED | DISPLAY | HOLD | LISTED_EXTERNAL | SOLD | DELIVERY | UNSET
+  capitalRole        String?
+  vatRegime          String?
+  location           String?
+  invoiceRef         String?
+  notes              String?
+  qtySold            Int?
+  qtyRemaining       Int?
+}
+
+// Google Sheet mirror configuration + last run (single row, id "default")
+model SheetSync {
+  id              String    @id @default("default")
+  spreadsheetId   String?
+  lotsCsvUrl      String?
+  salesCsvUrl     String?
+  enrichmentCsvUrl String?
+  autoSyncMinutes Int       @default(0)
+  zeroMissing     Boolean   @default(true)
+  lastSyncAt      DateTime?
+  lastStatus      String?
+  lastSummaryJson String?
+  updatedAt       DateTime  @updatedAt
 }
 
 // Manually managed list of physical stock locations (shelf, room, warehouse...).

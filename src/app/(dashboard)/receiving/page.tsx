@@ -33,6 +33,7 @@ export default async function ReceivingPage() {
     quantity: i.quantity,
     received: i.receivedQuantity,
     location: i.productVariant.storageLocation,
+    sheet: i.purchase.source === "SHEET",
   });
 
   return (

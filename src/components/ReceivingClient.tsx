@@ -21,6 +21,7 @@ interface Row {
   quantity: number;
   received: number;
   location: string | null;
+  sheet?: boolean;
   lastReceivedAt?: string;
 }
 
@@ -87,6 +88,9 @@ export default function ReceivingClient({
           kind: "ok",
           text: `+1 ${res.data.productName} (${res.data.sku}) → ${res.data.accountName}. ${res.data.remaining} left on that line.`,
         });
+      } else if (res.data.status === "SHEET_MANAGED") {
+        beep(false);
+        push({ kind: "warn", text: `${res.data.productName}: this delivery is tracked in the Google Sheet. Mark it AVAILABLE there and sync.` });
       } else if (res.data.status === "NO_PENDING") {
         beep(false);
         push({ kind: "warn", text: `${res.data.productName}: no open purchase for this item. Log a purchase first.` });
@@ -175,7 +179,7 @@ export default function ReceivingClient({
               <span className="font-bold text-red-700">Link {lastUnknown} to:</span>
               <select value={linkTarget} onChange={(e) => setLinkTarget(e.target.value)} className={input}>
                 <option value="">Choose pending item…</option>
-                {pending.map((p) => (
+                {pending.filter((p) => !p.sheet).map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.setNumber} {p.name} · {p.supplier} · {p.account}
                   </option>
@@ -265,7 +269,12 @@ export default function ReceivingClient({
                       {r.received}/{r.quantity}
                     </td>
                     <td className="py-3 px-3 text-slate-500">{r.location || "—"}</td>
-                    {canEdit && (
+                    {canEdit && r.sheet && (
+                      <td className="py-3 px-5 text-right text-[10px] text-emerald-700" title="Mirrored from the Google Sheet LOTS tab">
+                        Google Sheet · update status there
+                      </td>
+                    )}
+                    {canEdit && !r.sheet && (
                       <td className="py-3 px-5">
                         <div className="flex justify-end gap-2">
                           <input

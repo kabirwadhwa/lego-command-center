@@ -12,6 +12,7 @@ interface Actor {
 export type ScanResult =
   | { status: "RECEIVED"; purchaseItemId: string; sku: string; productName: string; remaining: number; accountName: string }
   | { status: "NO_PENDING"; code: string; productName: string }
+  | { status: "SHEET_MANAGED"; code: string; productName: string }
   | { status: "UNKNOWN_CODE"; code: string };
 
 /** Normalizes scanner/keyboard input: trims, uppercases, drops whitespace. */
@@ -54,6 +55,12 @@ export async function receivePurchaseItem(
       where: { id: params.purchaseItemId },
       include: { purchase: true, inventoryAccount: true, productVariant: { include: { product: true } } },
     });
+    if (item.purchase.source === "SHEET") {
+      throw new DomainError(
+        "VALIDATION_ERROR",
+        "This line is mirrored from the Google Sheet: set its status to AVAILABLE in the sheet (LOTS tab) and sync."
+      );
+    }
     if (item.purchase.status === "CANCELLED") {
       throw new DomainError("VALIDATION_ERROR", "This purchase was cancelled.");
     }
@@ -182,8 +189,12 @@ export async function receiveByBarcode(params: Actor & { code: string; location?
   });
   if (variants.length === 0) return { status: "UNKNOWN_CODE", code };
 
-  const pending = (await getPendingPurchaseItems()).find((p) => variants.some((v) => v.id === p.productVariantId));
-  if (!pending) return { status: "NO_PENDING", code, productName: variants[0].product.name };
+  const open = (await getPendingPurchaseItems()).filter((p) => variants.some((v) => v.id === p.productVariantId));
+  const pending = open.find((p) => p.purchase.source !== "SHEET");
+  if (!pending) {
+    const status = open.length > 0 ? "SHEET_MANAGED" : "NO_PENDING";
+    return { status, code, productName: variants[0].product.name };
+  }
 
   const res = await receivePurchaseItem({ ...params, purchaseItemId: pending.id, quantity: 1 });
   return { status: "RECEIVED", ...res };

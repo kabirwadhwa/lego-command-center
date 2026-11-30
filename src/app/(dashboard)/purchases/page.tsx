@@ -27,6 +27,7 @@ export default async function PurchasesPage() {
   // 3. Fetch past purchase invoice intakes
   const purchases = await prisma.purchase.findMany({
     orderBy: { purchaseDate: "desc" },
+    take: 150,
     include: {
       items: {
         include: {

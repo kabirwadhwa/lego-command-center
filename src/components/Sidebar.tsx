@@ -12,8 +12,7 @@ import {
   BarChart3,
   AlertTriangle,
   History,
-  Settings,
-  Users,
+  ScanBarcode,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -28,6 +27,7 @@ export default function Sidebar({ userRole }: SidebarProps) {
     { name: "Inventory", href: "/inventory", icon: Package },
     { name: "Sales", href: "/sales", icon: ShoppingBag },
     { name: "Purchases", href: "/purchases", icon: ShoppingCart },
+    { name: "Receiving", href: "/receiving", icon: ScanBarcode },
     { name: "Pricing", href: "/pricing", icon: Tags },
     { name: "Marketplaces", href: "/marketplaces", icon: Globe },
     { name: "Analytics", href: "/analytics", icon: BarChart3 },
@@ -35,10 +35,6 @@ export default function Sidebar({ userRole }: SidebarProps) {
     { name: "Audit Logs", href: "/audit-logs", icon: History },
   ];
 
-  const adminNav = [
-    { name: "Users", href: "/users", icon: Users },
-    { name: "Settings", href: "/settings", icon: Settings },
-  ];
 
   return (
     <aside className="w-64 bg-slate-900 text-slate-100 flex flex-col h-screen fixed left-0 top-0 border-r border-slate-800 z-30">
@@ -86,33 +82,6 @@ export default function Sidebar({ userRole }: SidebarProps) {
           </nav>
         </div>
 
-        {/* Administration (Admin-only or Settings/Users) */}
-        {userRole === "ADMIN" && (
-          <div className="space-y-1">
-            <span className="px-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest block mb-2 select-none">
-              Administration
-            </span>
-            <nav className="space-y-1">
-              {adminNav.map((item) => {
-                const isActive = pathname === item.href;
-                return (
-                  <Link
-                    key={item.name}
-                    href={item.href}
-                    className={`flex items-center gap-3 px-3 py-2 text-xs font-semibold rounded-lg transition-all duration-200 ${
-                      isActive
-                        ? "bg-blue-600 text-white shadow-sm"
-                        : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/60"
-                    }`}
-                  >
-                    <item.icon className="w-4 h-4 shrink-0" />
-                    {item.name}
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
-        )}
       </div>
 
       {/* Footer Info */}

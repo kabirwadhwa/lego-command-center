@@ -4,7 +4,8 @@ import path from "path";
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
 
 const BASE_URL = process.argv[2] || "http://localhost:3000";
-const TOKEN = "7919a1be-8967-4e2d-a3a6-1b11cf106a64";
+const TOKEN = process.env.TEST_ROUTE_SECRET;
+if (!TOKEN) { console.error("Set TEST_ROUTE_SECRET to run the live smoke test."); process.exit(1); }
 
 const results = [];
 let totalAttempted = 0;

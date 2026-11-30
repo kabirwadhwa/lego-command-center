@@ -14,9 +14,10 @@ export async function createPurchaseAction(params: {
   purchaseDate: Date;
   items: PurchaseItemInput[];
   notes?: string;
+  receiveNow?: boolean;
 }) {
   const user = await checkRole([UserRole.ADMIN, UserRole.FAMILY_SELLER]);
-  
+
   try {
     const purchase = await InventoryService.recordPurchase({
       actorId: user.id,
@@ -25,9 +26,11 @@ export async function createPurchaseAction(params: {
       purchaseDate: params.purchaseDate,
       items: params.items,
       notes: params.notes,
+      receiveNow: params.receiveNow ?? false,
     });
-    
+
     revalidatePath("/purchases");
+    revalidatePath("/receiving");
     revalidatePath("/inventory");
     revalidatePath("/");
     

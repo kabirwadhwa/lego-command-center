@@ -2,6 +2,8 @@ import prisma from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import PurchaseForm from "@/components/PurchaseForm";
+import StockTabs from "@/components/StockTabs";
+import Link from "next/link";
 import { ShoppingBag, Calendar } from "lucide-react";
 
 export default async function PurchasesPage() {
@@ -37,6 +39,17 @@ export default async function PurchasesPage() {
     },
   });
 
+  const pendingLines = purchases
+    .filter((p) => p.status === "PENDING" || p.status === "PARTIALLY_RECEIVED")
+    .reduce((n, p) => n + p.items.filter((i) => i.receivedQuantity < i.quantity).length, 0);
+
+  const statusStyle: Record<string, string> = {
+    PENDING: "bg-amber-50 text-amber-700 border-amber-200",
+    PARTIALLY_RECEIVED: "bg-orange-50 text-orange-700 border-orange-200",
+    RECEIVED: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    CANCELLED: "bg-slate-100 text-slate-500 border-slate-200",
+  };
+
   const fmt = (val: string | number | object | unknown) => {
     return new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" }).format(Number(val));
   };
@@ -46,11 +59,14 @@ export default async function PurchasesPage() {
       {/* Header */}
       <div>
         <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-          Purchase & Stock Intake
+          Purchases
         </h1>
         <p className="text-slate-500 text-xs mt-1.5 font-medium">
-          Log wholesale acquisitions, configure moving average cost metrics, and view past purchase histories.
+          Every purchase is logged here first. Pending purchases move into stock from the Receiving tab (manually or by barcode scan).
         </p>
+        <div className="mt-4">
+          <StockTabs pendingCount={pendingLines} />
+        </div>
       </div>
 
       {/* Main Grid View split (Left side past list, Right side intake form) */}
@@ -60,7 +76,7 @@ export default async function PurchasesPage() {
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
             <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800">
               <h2 className="text-sm font-bold text-slate-950 dark:text-white tracking-tight">
-                Wholesale Intake Invoice History
+                Purchase History
               </h2>
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -91,9 +107,14 @@ export default async function PurchasesPage() {
                         <span className="font-extrabold text-slate-950 dark:text-white text-sm block">
                           {fmt(pur.totalCost)}
                         </span>
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-50 text-blue-700 border border-blue-200 mt-1 select-none">
-                          {pur.status}
+                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold border mt-1 select-none ${statusStyle[pur.status] ?? ""}`}>
+                          {pur.status.replace("_", " ")}
                         </span>
+                        {(pur.status === "PENDING" || pur.status === "PARTIALLY_RECEIVED") && (
+                          <Link href="/receiving" className="block text-[10px] text-blue-600 hover:underline mt-1">
+                            Receive →
+                          </Link>
+                        )}
                       </div>
                     </div>
 
@@ -112,6 +133,9 @@ export default async function PurchasesPage() {
                           <div className="text-right shrink-0">
                             <span className="text-slate-900 dark:text-white font-bold block">
                               {item.quantity} x {fmt(item.unitCost)}
+                            </span>
+                            <span className={`text-[9px] font-bold block mt-0.5 ${item.receivedQuantity >= item.quantity ? "text-emerald-600" : "text-amber-600"}`}>
+                              Received {item.receivedQuantity}/{item.quantity}
                             </span>
                           </div>
                         </div>

@@ -21,8 +21,12 @@ export class MarketplaceFactory {
     }
 
     if (type === MarketplaceType.SHOPIFY) {
-      if (process.env.SHOPIFY_STORE_DOMAIN) mergedCreds.shopName = process.env.SHOPIFY_STORE_DOMAIN;
-      if (process.env.SHOPIFY_ADMIN_ACCESS_TOKEN) mergedCreds.accessToken = process.env.SHOPIFY_ADMIN_ACCESS_TOKEN;
+      // Accept every env name used across README/.env.example/Railway so real credentials are never silently ignored
+      const shopDomain =
+        process.env.SHOPIFY_STORE_DOMAIN || process.env.SHOPIFY_SHOP_DOMAIN || process.env.SHOPIFY_STORE_URL;
+      const shopToken = process.env.SHOPIFY_ADMIN_ACCESS_TOKEN || process.env.SHOPIFY_ACCESS_TOKEN;
+      if (shopDomain) mergedCreds.shopName = shopDomain.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+      if (shopToken) mergedCreds.accessToken = shopToken;
       if (process.env.SHOPIFY_WEBHOOK_SECRET) mergedCreds.webhookSecret = process.env.SHOPIFY_WEBHOOK_SECRET;
     } else if (type === MarketplaceType.BOL) {
       if (process.env.BOL_CLIENT_SECRET) mergedCreds.clientSecret = process.env.BOL_CLIENT_SECRET;

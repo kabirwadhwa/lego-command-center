@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     const { searchParams } = new URL(request.url);
     const token = searchParams.get("token");
 
-    if (token !== "7919a1be-8967-4e2d-a3a6-1b11cf106a64") {
+    if (!process.env.TEST_ROUTE_SECRET || token !== process.env.TEST_ROUTE_SECRET) {
       return new NextResponse("Unauthorized", { status: 401 });
     }
 

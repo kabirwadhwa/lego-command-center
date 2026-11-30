@@ -306,7 +306,8 @@ export async function runExcelSeed() {
             productVariantId: variant.id,
             inventoryAccountId: targetAccId,
             quantity: line.quantity,
-            unitCost: line.unitCost
+            unitCost: line.unitCost,
+            receivedQuantity: line.quantity
           }
         });
       }

@@ -3,6 +3,8 @@ import { getCurrentUser } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Prisma } from "@prisma/client";
+import StockTabs from "@/components/StockTabs";
+import { LocationManager, LocationSelect } from "@/components/LocationControls";
 import {
   ArrowUpDown,
   Plus,
@@ -22,6 +24,7 @@ export default async function InventoryPage({
     sort?: string;
     order?: string;
     page?: string;
+    location?: string;
   }>;
 }) {
   const user = await getCurrentUser();
@@ -35,6 +38,7 @@ export default async function InventoryPage({
   const sortBy = params.sort || "sku";
   const sortOrder = params.order || "asc";
   const page = parseInt(params.page || "1", 10);
+  const location = params.location || "";
   const pageSize = 10;
 
   // 1. Construct Prisma query filters
@@ -50,6 +54,13 @@ export default async function InventoryPage({
       { product: { name: { contains: search, mode: "insensitive" } } },
       { product: { ean: { contains: search, mode: "insensitive" } } },
     ];
+  }
+
+  // Location filter ("__none" = no location set)
+  if (location === "__none") {
+    whereClause.storageLocation = null;
+  } else if (location) {
+    whereClause.storageLocation = location;
   }
 
   // Filter types
@@ -128,6 +139,38 @@ export default async function InventoryPage({
     take: pageSize,
   });
 
+  // Stock by location, split Company / Personal
+  const [locationRows, locationList, incoming] = await Promise.all([
+    prisma.$queryRaw<{ loc: string | null; type: string; units: bigint }[]>`
+      SELECT v."storageLocation" AS loc, a."type"::text AS type, SUM(b."quantity")::bigint AS units
+      FROM "InventoryBalance" b
+      JOIN "ProductVariant" v ON v."id" = b."productVariantId"
+      JOIN "InventoryAccount" a ON a."id" = b."inventoryAccountId"
+      WHERE b."quantity" > 0 AND v."status" = 'ACTIVE'
+      GROUP BY v."storageLocation", a."type"
+    `,
+    prisma.stockLocation.findMany({ orderBy: { name: "asc" } }),
+    prisma.purchaseItem.findMany({
+      where: { purchase: { status: { in: ["PENDING", "PARTIALLY_RECEIVED"] } } },
+      select: { quantity: true, receivedQuantity: true },
+    }),
+  ]);
+  const byLocation = new Map<string, { company: number; personal: number }>();
+  for (const r of locationRows) {
+    const key = r.loc ?? "__none";
+    const cur = byLocation.get(key) ?? { company: 0, personal: 0 };
+    if (r.type === "PERSONAL") cur.personal += Number(r.units);
+    else cur.company += Number(r.units);
+    byLocation.set(key, cur);
+  }
+  const totals = [...byLocation.values()].reduce(
+    (t, x) => ({ company: t.company + x.company, personal: t.personal + x.personal }),
+    { company: 0, personal: 0 }
+  );
+  const incomingUnits = incoming.reduce((n, i) => n + Math.max(0, i.quantity - i.receivedQuantity), 0);
+  const locationNames = locationList.map((l) => l.name);
+  const canEdit = user.role !== "VIEWER";
+
   const fmt = (val: string | number | object | Prisma.Decimal | unknown) => {
     return new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" }).format(Number(val));
   };
@@ -136,15 +179,25 @@ export default async function InventoryPage({
     const nextOrder = sortBy === field && sortOrder === "asc" ? "desc" : "asc";
     const currentParams = new URLSearchParams();
     if (search) currentParams.set("search", search);
+    if (location) currentParams.set("location", location);
     if (filter) currentParams.set("filter", filter);
     currentParams.set("sort", field);
     currentParams.set("order", nextOrder);
     return `/inventory?${currentParams.toString()}`;
   };
 
+  const locationHref = (loc: string) => {
+    const p = new URLSearchParams();
+    if (search) p.set("search", search);
+    if (filter) p.set("filter", filter);
+    if (loc) p.set("location", loc);
+    return `/inventory?${p.toString()}`;
+  };
+
   const getFilterLink = (filterType: string) => {
     const currentParams = new URLSearchParams();
     if (search) currentParams.set("search", search);
+    if (location) currentParams.set("location", location);
     currentParams.set("filter", filterType);
     if (sortBy) currentParams.set("sort", sortBy);
     if (sortOrder) currentParams.set("order", sortOrder);
@@ -154,6 +207,7 @@ export default async function InventoryPage({
   const getPageLink = (pageNumber: number) => {
     const currentParams = new URLSearchParams();
     if (search) currentParams.set("search", search);
+    if (location) currentParams.set("location", location);
     if (filter) currentParams.set("filter", filter);
     if (sortBy) currentParams.set("sort", sortBy);
     if (sortOrder) currentParams.set("order", sortOrder);
@@ -167,10 +221,10 @@ export default async function InventoryPage({
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            Inventory Catalog
+            Inventory
           </h1>
           <p className="text-slate-500 text-xs mt-1.5 font-medium">
-            Manage your physical assets, variant conditions, and compare list prices across accounts.
+            Stock on hand by account (Company / Personal) and by location.
           </p>
         </div>
         {user.role !== "VIEWER" && (
@@ -182,15 +236,73 @@ export default async function InventoryPage({
               <span>Import CSV</span>
             </Link>
             <Link
-              href="/inventory?action=add-product"
+              href="/purchases"
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-sm transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Add LEGO Set</span>
+              <span>New Purchase</span>
             </Link>
           </div>
         )}
       </div>
+
+      <StockTabs pendingCount={incoming.filter((i) => i.receivedQuantity < i.quantity).length} />
+
+      {/* Stock overview by location */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs font-semibold">
+        <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <span className="text-[10px] uppercase tracking-widest text-slate-400">Company stock</span>
+          <span className="block text-lg font-black text-slate-900 dark:text-white">{totals.company}</span>
+        </div>
+        <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <span className="text-[10px] uppercase tracking-widest text-slate-400">Personal stock</span>
+          <span className="block text-lg font-black text-slate-900 dark:text-white">{totals.personal}</span>
+        </div>
+        <Link href="/receiving" className="p-3 rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-950/20 dark:border-amber-900/40">
+          <span className="text-[10px] uppercase tracking-widest text-amber-700">Incoming (not received)</span>
+          <span className="block text-lg font-black text-amber-800 dark:text-amber-400">{incomingUnits}</span>
+        </Link>
+        <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <span className="text-[10px] uppercase tracking-widest text-slate-400">Locations</span>
+          <span className="block text-lg font-black text-slate-900 dark:text-white">{locationList.length}</span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2 text-xs font-semibold">
+        {[["", "All locations"], ...[...byLocation.keys()].sort().map((k) => [k, k === "__none" ? "No location" : k])].map(([key, label]) => {
+          const counts = key ? byLocation.get(key) : totals;
+          const active = location === key;
+          return (
+            <Link
+              key={key || "all"}
+              href={locationHref(key)}
+              className={`px-3 py-1.5 rounded-lg border transition-all ${
+                active
+                  ? "bg-blue-600 text-white border-blue-600"
+                  : "bg-white text-slate-600 border-slate-200 dark:bg-slate-900 dark:text-slate-400 dark:border-slate-800 hover:bg-slate-50"
+              }`}
+            >
+              {label}
+              <span className="ml-1.5 opacity-70">
+                C {counts?.company ?? 0} · P {counts?.personal ?? 0}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+
+      <details className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+        <summary className="cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-200">Manage locations</summary>
+        <div className="mt-3">
+          <LocationManager
+            canEdit={canEdit}
+            locations={locationList.map((l) => {
+              const c = byLocation.get(l.name);
+              return { id: l.id, name: l.name, notes: l.notes, units: (c?.company ?? 0) + (c?.personal ?? 0) };
+            })}
+          />
+        </div>
+      </details>
 
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
@@ -224,7 +336,7 @@ export default async function InventoryPage({
       </div>
 
       {/* Main Table */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden transition-colors">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-x-auto transition-colors">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest select-none">
@@ -241,6 +353,7 @@ export default async function InventoryPage({
                 </Link>
               </th>
               <th className="py-3.5 px-4">Condition</th>
+              <th className="py-3.5 px-4">Location</th>
               <th className="py-3.5 px-4 text-center">Company</th>
               <th className="py-3.5 px-4 text-center">Personal</th>
               <th className="py-3.5 px-4 text-center">Total</th>
@@ -253,7 +366,7 @@ export default async function InventoryPage({
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300">
             {variants.length === 0 ? (
               <tr>
-                <td colSpan={10} className="py-12 text-center text-slate-400 font-semibold select-none">
+                <td colSpan={11} className="py-12 text-center text-slate-400 font-semibold select-none">
                   No inventory items match your current filters.
                 </td>
               </tr>
@@ -304,6 +417,9 @@ export default async function InventoryPage({
                       }`}>
                         {v.condition.replace("_", " ")}
                       </span>
+                    </td>
+                    <td className="py-4 px-4">
+                      <LocationSelect variantId={v.id} current={v.storageLocation} locations={locationNames} canEdit={canEdit} />
                     </td>
                     <td className="py-4 px-4 text-center text-slate-900 dark:text-slate-100 font-bold">
                       {compQty}

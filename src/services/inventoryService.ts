@@ -49,11 +49,54 @@ export class InventoryService {
     purchaseDate: Date;
     items: PurchaseItemInput[];
     notes?: string;
+    /** true (default): goods are in hand, stock is added now. false: logged as PENDING, stock is added later via Receiving. */
+    receiveNow?: boolean;
   }) {
-    const { actorId, actorName, supplier, purchaseDate, items, notes } = params;
+    const { actorId, actorName, supplier, purchaseDate, items, notes, receiveNow = true } = params;
 
     if (items.length === 0) {
       throw new DomainError("VALIDATION_ERROR", "Purchase must contain at least one item.");
+    }
+    for (const item of items) {
+      if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
+        throw new DomainError("VALIDATION_ERROR", "Intake quantity must be greater than zero.");
+      }
+      if (!(item.unitCost >= 0)) {
+        throw new DomainError("VALIDATION_ERROR", "Unit cost cannot be negative.");
+      }
+    }
+
+    if (!receiveNow) {
+      const totalCost = items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
+      return await prisma.$transaction(async (tx) => {
+        const purchase = await tx.purchase.create({
+          data: {
+            supplier,
+            purchaseDate,
+            status: "PENDING",
+            totalCost: new Prisma.Decimal(totalCost),
+            notes,
+            items: {
+              create: items.map((item) => ({
+                productVariantId: item.productVariantId,
+                inventoryAccountId: item.inventoryAccountId,
+                quantity: item.quantity,
+                unitCost: new Prisma.Decimal(item.unitCost),
+              })),
+            },
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            actorType: ActorType.USER,
+            actorId,
+            actorName,
+            action: "RECORD_PURCHASE",
+            details: `Logged pending purchase from ${supplier} (${items.length} lines, awaiting receipt). Total: ${fmt(totalCost)}`,
+          },
+        });
+        return purchase;
+      });
     }
 
     return await prisma.$transaction(async (tx) => {
@@ -83,6 +126,8 @@ export class InventoryService {
             inventoryAccountId: item.inventoryAccountId,
             quantity: item.quantity,
             unitCost: new Prisma.Decimal(item.unitCost),
+            receivedQuantity: item.quantity,
+            lastReceivedAt: new Date(),
           },
         });
 
@@ -829,6 +874,8 @@ export class InventoryService {
             inventoryAccountId: accountId,
             quantity,
             unitCost: hasKnownCost ? new Prisma.Decimal(unitCost!) : new Prisma.Decimal(0),
+            receivedQuantity: quantity,
+            lastReceivedAt: new Date(),
           },
         });
       }

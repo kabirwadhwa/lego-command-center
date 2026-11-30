@@ -29,6 +29,8 @@ import { POST as testQueryPost, GET as testQueryGet } from "@/app/api/test/query
 import { POST as testRunPost, GET as testRunGet } from "@/app/api/test/run/route";
 import { POST as testSeedPost, GET as testSeedGet } from "@/app/api/test/seed/route";
 
+const TEST_SECRET = "test-route-secret-for-unit-tests";
+
 describe("Marketplace Credentials Isolate from Client and Database Exposure tests", () => {
   const originalEnvToken = process.env.SHOPIFY_ADMIN_ACCESS_TOKEN;
 
@@ -86,7 +88,7 @@ describe("Marketplace Credentials Isolate from Client and Database Exposure test
 
   test("Production Route Security: /api/test endpoints return 404 in production mode", async () => {
     // 1. Test query route
-    const queryReq = new Request("http://localhost:3000/api/test/query?token=7919a1be-8967-4e2d-a3a6-1b11cf106a64", {
+    const queryReq = new Request(`http://localhost:3000/api/test/query?token=${TEST_SECRET}`, {
       method: "POST",
       body: JSON.stringify({ model: "user", action: "findMany", args: {} }),
       headers: { "Content-Type": "application/json" }
@@ -98,7 +100,7 @@ describe("Marketplace Credentials Isolate from Client and Database Exposure test
     expect(queryGetRes.status).toBe(404);
 
     // 2. Test run route
-    const runReq = new Request("http://localhost:3000/api/test/run?token=7919a1be-8967-4e2d-a3a6-1b11cf106a64", {
+    const runReq = new Request(`http://localhost:3000/api/test/run?token=${TEST_SECRET}`, {
       method: "POST",
       body: JSON.stringify({ action: "recordSale", params: {} }),
       headers: { "Content-Type": "application/json" }
@@ -110,7 +112,7 @@ describe("Marketplace Credentials Isolate from Client and Database Exposure test
     expect(runGetRes.status).toBe(404);
 
     // 3. Test seed route
-    const seedReq = new Request("http://localhost:3000/api/test/seed?token=7919a1be-8967-4e2d-a3a6-1b11cf106a64", {
+    const seedReq = new Request(`http://localhost:3000/api/test/seed?token=${TEST_SECRET}`, {
       method: "POST"
     });
     const seedRes = await testSeedPost(seedReq);

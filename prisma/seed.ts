@@ -562,6 +562,7 @@ interface DemoVariant {
         inventoryAccountId: companyAccount.id,
         quantity: 5,
         unitCost: 500.00,
+        receivedQuantity: 5,
       },
     });
   }

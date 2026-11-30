@@ -32,6 +32,7 @@ export default function PurchaseForm({ variants, accounts }: PurchaseFormProps) 
   const [quantity, setQuantity] = useState("1");
   const [unitCost, setUnitCost] = useState("");
   const [notes, setNotes] = useState("");
+  const [receiveNow, setReceiveNow] = useState(false);
 
   // New Product Modal State
   const [newProductModalOpen, setNewProductModalOpen] = useState(false);
@@ -75,10 +76,15 @@ export default function PurchaseForm({ variants, accounts }: PurchaseFormProps) 
           },
         ],
         notes: notes || undefined,
+        receiveNow,
       });
 
       if (res.success) {
-        setFormSuccess("Purchase intake recorded successfully!");
+        setFormSuccess(
+          receiveNow
+            ? "Purchase recorded and added to stock."
+            : "Purchase recorded as PENDING. Mark it received in Receiving (or scan it) when it arrives."
+        );
         setSupplier("");
         setQuantity("1");
         setUnitCost("");
@@ -271,12 +277,27 @@ export default function PurchaseForm({ variants, accounts }: PurchaseFormProps) 
           />
         </div>
 
+        <label className="flex items-start gap-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={receiveNow}
+            onChange={(e) => setReceiveNow(e.target.checked)}
+            className="mt-0.5"
+          />
+          <span>
+            Already in hand: add to stock immediately
+            <span className="block text-[10px] font-medium text-slate-400">
+              Leave unticked for orders on the way; they wait in Receiving until marked or scanned.
+            </span>
+          </span>
+        </label>
+
         <button
           type="submit"
           disabled={isPending}
           className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs p-3 rounded-lg shadow-sm transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {isPending ? "Recording..." : "Confirm Intake"}
+          {isPending ? "Recording..." : receiveNow ? "Record & Add to Stock" : "Record Purchase"}
         </button>
       </form>
 

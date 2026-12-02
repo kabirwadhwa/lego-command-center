@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { euBrickLinkClient, NON_EU_PRICES_ERROR } from "@/services/bricklink/euClient";
 import { ObservationProvenance } from "@prisma/client";
 import { ResolvedLegoProduct } from "@/services/catalog/productIdentificationService";
 import { IMarketResearchProvider, MarketEvidence, ProviderResult } from "./types";
@@ -97,11 +98,12 @@ export class BrickLinkProvider implements IMarketResearchProvider {
   id = "bricklink";
   name = "BrickLink Marketplace";
   private client: BrickLinkClient;
-  private directClient: BrickLinkDirectClient;
+  /** null when this server cannot see BrickLink as an EU buyer (prices would lack VAT). */
+  private directClient: BrickLinkDirectClient | null;
 
   constructor(customClient?: BrickLinkClient, customDirectClient?: BrickLinkDirectClient) {
     this.client = customClient || new BrickLinkClient();
-    this.directClient = customDirectClient || new BrickLinkDirectClient();
+    this.directClient = customDirectClient || euBrickLinkClient();
   }
 
   isConfigured(): boolean {
@@ -188,6 +190,7 @@ export class BrickLinkProvider implements IMarketResearchProvider {
     ];
 
     try {
+      if (!this.directClient) throw new Error(NON_EU_PRICES_ERROR);
       const data: BrickLinkDirectPriceGuideData | null = await this.directClient.getFullPriceGuideData(
         product.canonicalIdentifier,
         itemType,

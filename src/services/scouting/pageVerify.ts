@@ -352,6 +352,25 @@ export async function fetchViaUnlocker(
 }
 
 /**
+ * A fetch() that goes through the unblocker, as a visitor from `country`.
+ * Throws when the unblocker fails, so callers never mistake an error page for data.
+ */
+export function unlockerFetch(country: string, fetcher?: typeof fetch): (url: string, init?: RequestInit) => Promise<Response> {
+  return async (url: string) => {
+    const r = await fetchViaUnlocker(url, { country, fetcher });
+    if (!r.ok) throw new Error(r.error ?? "unblocker failed");
+    let type = "text/html; charset=utf-8";
+    try {
+      JSON.parse(r.html);
+      type = "application/json";
+    } catch {
+      /* not JSON */
+    }
+    return new Response(r.html, { status: 200, headers: { "content-type": type } });
+  };
+}
+
+/**
  * Fetches the page now and judges it. Never throws.
  * If the shop blocks the direct request and SCRAPER_API_KEY is set, the page is
  * loaded again through the unblocker and judged with exactly the same rules.

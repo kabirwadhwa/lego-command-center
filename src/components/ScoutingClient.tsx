@@ -479,7 +479,7 @@ function ResultView({
           Max buy = reference − {r.settings.sellChannel} fees − {r.settings.targetMarginPct}% target margin − inbound shipping. Buy qty covers 3 months of our
           sales minus stock and inbound (1 test unit when we have no sales history). Every price shown was proven just now: a BrickLink lot price
           set by the seller in EUR, or the shop&apos;s own product data read from the live page (set number / EAN, EUR price, stock)
-          {r.web.aiEnabled ? ", then re-read by the AI check" : ""}. BrickLink prices exclude shipping and VAT. A verdict is advice only — nothing is
+          {r.web.aiEnabled ? ", then re-read by the AI check" : ""}. BrickLink prices are what a buyer in Belgium pays (seller’s VAT included where charged), excluding shipping. A verdict is advice only — nothing is
           bought automatically.
         </p>
       </section>

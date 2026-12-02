@@ -18,6 +18,7 @@
 
 import { BrickLinkDirectClient } from "@/services/bricklink/bricklinkDirectClient";
 import { verifyPage, unlockerEnabled, Verification } from "./pageVerify";
+import { euBrickLinkClient, NON_EU_PRICES_ERROR } from "@/services/bricklink/euClient";
 import { aiEnabled, aiVerifyOffer } from "./aiVerify";
 
 export interface RawOffer {
@@ -64,9 +65,12 @@ export interface BrickLinkScan {
 
 export async function scanBrickLink(
   setNumber: string,
-  opts: { sellerCountries?: string[]; client?: BrickLinkDirectClient } = {}
+  opts: { sellerCountries?: string[]; client?: BrickLinkDirectClient; fetcher?: typeof fetch } = {}
 ): Promise<BrickLinkScan> {
-  const client = opts.client ?? new BrickLinkDirectClient({ defaultCurrency: "EUR" });
+  // Seen as a buyer in Belgium, so prices include the seller's VAT exactly as the store shows them.
+  const client = opts.client ?? euBrickLinkClient(opts.fetcher);
+  if (!client)
+    return { offers: [], soldNewAvg: null, soldNewUnits: 0, storesWithStock: 0, skippedNonEur: 0, error: NON_EU_PRICES_ERROR };
   const empty = (error: string): BrickLinkScan => ({
     offers: [],
     soldNewAvg: null,
@@ -110,7 +114,7 @@ export async function scanBrickLink(
         priceFrom: "LISTING",
         exactMatch: true,
         availability: "IN_STOCK",
-        evidence: `BrickLink lot #${l.idInv}, seller's own EUR price${sealed ? ", marked sealed" : ""} — excl. shipping/VAT`,
+        evidence: `BrickLink lot #${l.idInv}, seller's EUR price as shown to a buyer in Belgium (VAT included where the seller charges it)${sealed ? ", marked sealed" : ""} — excl. shipping`,
         checkedAt,
         aiStatus: null,
       });

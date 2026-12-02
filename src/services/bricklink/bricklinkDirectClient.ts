@@ -122,11 +122,20 @@ export async function assertNotBlocked(res: Response, what: string): Promise<voi
   }
 }
 
+export type BrickLinkFetch = (url: string, init?: RequestInit) => Promise<Response>;
+
 export class BrickLinkDirectClient {
   private defaultCurrency: "EUR" | "USD";
   private userAgent: string;
+  /**
+   * How requests reach BrickLink. Matters for prices: BrickLink shows a visitor
+   * outside the EU the prices of VAT-registered EU sellers WITHOUT their VAT
+   * (e.g. EUR 299.99 from an Italian store appears as EUR 245.89 = 299.99 / 1.22).
+   */
+  private fetchImpl: BrickLinkFetch;
 
-  constructor(options?: { defaultCurrency?: "EUR" | "USD"; userAgent?: string }) {
+  constructor(options?: { defaultCurrency?: "EUR" | "USD"; userAgent?: string; fetchImpl?: BrickLinkFetch }) {
+    this.fetchImpl = options?.fetchImpl ?? ((url, init) => fetch(url, init));
     this.defaultCurrency = options?.defaultCurrency || "EUR";
     this.userAgent =
       options?.userAgent ||
@@ -141,7 +150,7 @@ export class BrickLinkDirectClient {
     const cleanQuery = query.trim();
     const url = `https://www.bricklink.com/ajax/clone/search/searchproduct.ajax?q=${encodeURIComponent(cleanQuery)}`;
 
-    const res = await fetch(url, {
+    const res = await this.fetchImpl(url, {
       headers: {
         "User-Agent": this.userAgent,
         Accept: "application/json, text/javascript, */*; q=0.01",
@@ -257,7 +266,7 @@ export class BrickLinkDirectClient {
     const currencyParam = currencyCode === "USD" ? 1 : 2;
     const url = `https://www.bricklink.com/v2/catalog/catalogitem_pgtab.page?idItem=${idItem}&currency=${currencyParam}`;
 
-    const res = await fetch(url, {
+    const res = await this.fetchImpl(url, {
       headers: {
         "User-Agent": this.userAgent,
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -397,7 +406,7 @@ export class BrickLinkDirectClient {
   ): Promise<BrickLinkDirectListing[]> {
     const url = `https://www.bricklink.com/ajax/clone/catalogifs.ajax?itemid=${idItem}&cond=${condition}&rpp=${rpp}`;
 
-    const res = await fetch(url, {
+    const res = await this.fetchImpl(url, {
       headers: {
         "User-Agent": this.userAgent,
         Accept: "application/json, text/javascript, */*; q=0.01",

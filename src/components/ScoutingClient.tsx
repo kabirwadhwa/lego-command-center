@@ -371,7 +371,9 @@ function ResultView({
             <p className="text-slate-500">{r.brickLink.skippedNonEur} BrickLink lots skipped: priced in another currency</p>
           )}
           <p className="text-slate-500">
-            {r.web.pagesChecked} shop pages checked live{r.web.aiEnabled ? `, ${r.web.aiChecked} re-checked by AI` : " (AI check off)"}
+            {r.web.pagesChecked} shop pages checked live
+            {r.web.unlockerEnabled ? `, ${r.web.unlockerUsed} blocked shops loaded via unblocker` : " (unblocker off)"}
+            {r.web.aiEnabled ? `, ${r.web.aiChecked} re-checked by AI` : " (AI check off)"}
           </p>
         </div>
       </section>

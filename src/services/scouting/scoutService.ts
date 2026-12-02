@@ -49,7 +49,7 @@ export interface ScoutResult {
   reference: Reference & { brickEconomyNew: number | null; brickLinkSoldNew: number | null; ourAvgSale: number | null };
   demand: DemandContext & { velocityPerMonth: number };
   brickLink: { storesWithStock: number; soldNewUnits6m: number; skippedNonEur: number; error: string | null };
-  web: { queries: number; pagesChecked: number; aiChecked: number; aiEnabled: boolean; error: string | null; unverified: Unverified[] };
+  web: { queries: number; pagesChecked: number; aiChecked: number; aiEnabled: boolean; unlockerUsed: number; unlockerEnabled: boolean; error: string | null; unverified: Unverified[] };
   offers: ScoredOffer[];
   settings: EvaluationSettings;
 }
@@ -169,6 +169,8 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
       pagesChecked: web?.pagesChecked ?? 0,
       aiChecked: web?.aiChecked ?? 0,
       aiEnabled: aiEnabled(),
+      unlockerUsed: web?.unlockerUsed ?? 0,
+      unlockerEnabled: web?.unlockerEnabled ?? false,
       error: web?.error ?? null,
       unverified: web?.unverified ?? [],
     },

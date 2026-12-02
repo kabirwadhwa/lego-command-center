@@ -40,6 +40,8 @@ export interface Verification {
   matchedOn: string | null;
   reason: string;
   checkedAt: string;
+  /** True when the page was loaded through the paid unblocker. */
+  viaUnlocker?: boolean;
 }
 
 const UA =
@@ -288,12 +290,98 @@ export function judgePage(
   };
 }
 
-/** Fetches the page now and judges it. Never throws. */
-export async function verifyPage(
+export interface VerifyOptions {
+  ean?: string | null;
+  minPrice?: number | null;
+  maxPrice?: number | null;
+  fetcher?: typeof fetch;
+  /** Market the page was found in (BE, NL, DE…); the unblocker loads it from there. */
+  country?: string | null;
+  /** Shared per-scan cap on paid unblocker loads. Omitted = no cap. */
+  unlockerBudget?: { remaining: number };
+}
+
+/* ------------------------------------------------------------------ */
+/* Unblocker (Bright Data Web Unlocker)                                */
+/* ------------------------------------------------------------------ */
+
+/** True when SCRAPER_API_KEY is set: blocked shops are re-loaded through Bright Data. */
+export function unlockerEnabled(): boolean {
+  return Boolean(process.env.SCRAPER_API_KEY?.trim());
+}
+
+/**
+ * Loads a page through Bright Data Web Unlocker (residential IPs, real browser
+ * fingerprint, CAPTCHA handling). Returns the raw HTML of the shop page.
+ * Docs: POST https://api.brightdata.com/request {zone, url, format:"raw"}.
+ */
+export async function fetchViaUnlocker(
   url: string,
-  setNumber: string,
-  opts: { ean?: string | null; minPrice?: number | null; maxPrice?: number | null; fetcher?: typeof fetch } = {}
-): Promise<Verification> {
+  opts: { country?: string | null; fetcher?: typeof fetch } = {}
+): Promise<{ ok: boolean; status: number; html: string; error: string | null }> {
+  const key = process.env.SCRAPER_API_KEY?.trim();
+  if (!key) return { ok: false, status: 0, html: "", error: "SCRAPER_API_KEY not set" };
+  const zone = process.env.SCRAPER_ZONE?.trim() || "web_unlocker1";
+  const doFetch = opts.fetcher ?? fetch;
+  const body: Record<string, string> = { zone, url, format: "raw" };
+  if (opts.country) body.country = opts.country.toLowerCase();
+  try {
+    const res = await doFetch("https://api.brightdata.com/request", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      const brdError = res.headers?.get?.("x-brd-error") ?? res.headers?.get?.("x-luminati-error") ?? null;
+      const detail = (brdError ?? text.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 120);
+      const hint =
+        res.status === 401 || res.status === 403
+          ? " — check SCRAPER_API_KEY"
+          : /zone/i.test(detail)
+            ? ` — check SCRAPER_ZONE (now "${zone}")`
+            : "";
+      return { ok: false, status: res.status, html: "", error: `Bright Data HTTP ${res.status}${detail ? `: ${detail}` : ""}${hint}` };
+    }
+    return { ok: true, status: res.status, html: text.slice(0, 2_500_000), error: null };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, status: 0, html: "", error: /timeout|abort/i.test(msg) ? "Bright Data did not answer within 60 s" : `Bright Data: ${msg.slice(0, 80)}` };
+  }
+}
+
+/**
+ * Fetches the page now and judges it. Never throws.
+ * If the shop blocks the direct request and SCRAPER_API_KEY is set, the page is
+ * loaded again through the unblocker and judged with exactly the same rules.
+ */
+export async function verifyPage(url: string, setNumber: string, opts: VerifyOptions = {}): Promise<Verification> {
+  const direct = await verifyDirect(url, setNumber, opts);
+  if (direct.status !== "BLOCKED" || !unlockerEnabled()) return direct;
+  if (opts.unlockerBudget) {
+    if (opts.unlockerBudget.remaining <= 0)
+      return { ...direct, reason: `${direct.reason}; unblocker limit for this search reached` };
+    opts.unlockerBudget.remaining--;
+  }
+  const checkedAt = new Date().toISOString();
+  const un = await fetchViaUnlocker(url, { country: opts.country, fetcher: opts.fetcher });
+  if (!un.ok) return { ...direct, reason: `${direct.reason}; unblocker failed (${un.error})`, checkedAt };
+  const judged = judgePage(un.html, setNumber, opts);
+  return {
+    ...judged,
+    reason: judged.status === "VERIFIED" ? `${judged.reason} · via unblocker` : `${judged.reason} (via unblocker)`,
+    httpStatus: un.status,
+    finalUrl: url,
+    checkedAt,
+    availability: judged.product?.availability,
+    pageText: judged.status === "VERIFIED" ? visibleText(un.html) : undefined,
+    viaUnlocker: true,
+  };
+}
+
+/** Direct fetch from our own server. */
+async function verifyDirect(url: string, setNumber: string, opts: VerifyOptions): Promise<Verification> {
   const checkedAt = new Date().toISOString();
   const doFetch = opts.fetcher ?? fetch;
   try {

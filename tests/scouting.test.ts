@@ -123,6 +123,49 @@ describe("web scan: every price proven on the live page (mocked network)", () =>
     expect(r.pagesChecked).toBe(6); // the search listing and the price site were never treated as shops
   });
 
+  it("blocked shops are re-loaded through the unblocker and proven with the same rules", async () => {
+    process.env.BRAVE_SEARCH_API_KEY = "k";
+    process.env.SCRAPER_API_KEY = "bd-key";
+    process.env.SCRAPER_ZONE = "my_zone";
+    const unlockerCalls: { auth: string; body: Record<string, string> }[] = [];
+    const bolPage = ld({ "@type": "Product", name: "LEGO Icons 10335 The Endurance", offers: { price: "249,99", priceCurrency: "EUR", availability: "InStock" } });
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      if (url.startsWith("https://api.search.brave.com"))
+        return new Response(
+          JSON.stringify({ web: { results: [{ url: "https://www.bol.com/nl/p/lego-10335/123", title: "x" }, { url: "https://www.lego.com/nl-be/product/10335", title: "y" }] } }),
+          { status: 200 }
+        );
+      if (url === "https://api.brightdata.com/request") {
+        const body = JSON.parse(String(init?.body));
+        unlockerCalls.push({ auth: String((init?.headers as Record<string, string>).Authorization), body });
+        if (body.url.includes("bol.com")) return new Response(bolPage, { status: 200 });
+        return new Response("zone not found", { status: 400 });
+      }
+      return new Response("denied", { status: 403 });
+    }) as unknown as typeof fetch;
+    try {
+      const r = await scanWeb("10335", "The Endurance", { countries: ["BE"], fetcher, minPrice: 80, maxPrice: 900 });
+      expect(r.offers.map((o) => [o.host, o.askPrice])).toEqual([["bol.com", 249.99]]);
+      expect(r.offers[0].evidence).toMatch(/via unblocker/);
+      expect(r.unlockerUsed).toBe(1); // successful loads only (failed ones are not billed)
+      expect(r.unverified[0]).toMatchObject({ host: "lego.com", status: "BLOCKED" });
+      expect(r.unverified[0].reason).toMatch(/unblocker failed \(Bright Data HTTP 400/);
+      expect(unlockerCalls[0].auth).toBe("Bearer bd-key");
+      expect(unlockerCalls[0].body).toMatchObject({ zone: "my_zone", format: "raw", country: "be" });
+
+      // cost guard: no paid loads beyond the per-search cap
+      process.env.SCRAPER_MAX_PER_SCAN = "0";
+      unlockerCalls.length = 0;
+      const capped = await scanWeb("10335", "The Endurance", { countries: ["BE"], fetcher, minPrice: 80, maxPrice: 900 });
+      expect(unlockerCalls).toHaveLength(0);
+      expect(capped.unverified.every((u) => /limit for this search/.test(u.reason))).toBe(true);
+    } finally {
+      delete process.env.SCRAPER_API_KEY;
+      delete process.env.SCRAPER_ZONE;
+      delete process.env.SCRAPER_MAX_PER_SCAN;
+    }
+  });
+
   it("EAN mismatch rejects a page even when the name looks right", () => {
     const html = ld({ "@type": "Product", name: "LEGO 10335", gtin13: "5702017999999", offers: { price: "250", priceCurrency: "EUR" } });
     expect(judgePage(html, "10335", { ean: "5702017583808" }).status).toBe("REJECTED");

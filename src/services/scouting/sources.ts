@@ -17,7 +17,7 @@
  */
 
 import { BrickLinkDirectClient } from "@/services/bricklink/bricklinkDirectClient";
-import { verifyPage, Verification } from "./pageVerify";
+import { verifyPage, unlockerEnabled, Verification } from "./pageVerify";
 import { aiEnabled, aiVerifyOffer } from "./aiVerify";
 
 export interface RawOffer {
@@ -179,7 +179,16 @@ export interface WebScan {
   queries: number;
   pagesChecked: number;
   aiChecked: number;
+  /** Pages re-loaded through the paid unblocker because the shop blocked us. */
+  unlockerUsed: number;
+  unlockerEnabled: boolean;
   error: string | null;
+}
+
+/** Max paid unblocker loads per set searched (cost guard). */
+function unlockerCap(): number {
+  const n = Number(process.env.SCRAPER_MAX_PER_SCAN);
+  return Number.isFinite(n) && n >= 0 ? n : 30;
 }
 
 function hostOf(url: string): string | null {
@@ -228,7 +237,16 @@ export async function scanWeb(
   } = { countries: ["BE", "NL", "DE"] }
 ): Promise<WebScan> {
   const key = process.env.BRAVE_SEARCH_API_KEY?.trim();
-  if (!key) return { offers: [], unverified: [], queries: 0, pagesChecked: 0, aiChecked: 0, error: "BRAVE_SEARCH_API_KEY not set" };
+  if (!key) return {
+      offers: [],
+      unverified: [],
+      queries: 0,
+      pagesChecked: 0,
+      aiChecked: 0,
+      unlockerUsed: 0,
+      unlockerEnabled: unlockerEnabled(),
+      error: "BRAVE_SEARCH_API_KEY not set",
+    };
   const doFetch = opts.fetcher ?? fetch;
   const base = setNumber.replace(/-\d+$/, "");
   const allow = (opts.hosts ?? []).map((h) => h.trim().toLowerCase().replace(/^www\./, "")).filter(Boolean);
@@ -270,10 +288,19 @@ export async function scanWeb(
 
   // 2. Prove every candidate on its live page.
   const list = [...candidates.values()].slice(0, opts.maxPages ?? 40);
+  const budget = { remaining: unlockerCap() };
   const checks = await mapLimit(list, 6, async (c) => ({
     c,
-    v: await verifyPage(c.url, base, { ean: opts.ean, minPrice: opts.minPrice, maxPrice: opts.maxPrice, fetcher: opts.fetcher }),
+    v: await verifyPage(c.url, base, {
+      ean: opts.ean,
+      minPrice: opts.minPrice,
+      maxPrice: opts.maxPrice,
+      fetcher: opts.fetcher,
+      country: c.country,
+      unlockerBudget: budget,
+    }),
   }));
+  const unlockerUsed = checks.filter((x) => x.v.viaUnlocker).length;
 
   const offers: RawOffer[] = [];
   const unverified: Unverified[] = [];
@@ -294,7 +321,7 @@ export async function scanWeb(
     seenShopPrice.add(dedupe);
 
     let aiStatus: RawOffer["aiStatus"] = null;
-    let evidence = `Live page, ${v.reason} (matched on ${v.matchedOn})`;
+    let evidence = `Live page${v.viaUnlocker ? " (loaded via unblocker)" : ""}, ${v.reason} (matched on ${v.matchedOn})`;
     if (aiEnabled() && p.availability !== "OUT_OF_STOCK" && v.pageText) {
       aiChecked++;
       const ai = await aiVerifyOffer({
@@ -334,5 +361,14 @@ export async function scanWeb(
     });
   }
 
-  return { offers, unverified, queries, pagesChecked: list.length, aiChecked, error: lastError };
+  return {
+    offers,
+    unverified,
+    queries,
+    pagesChecked: list.length,
+    aiChecked,
+    unlockerUsed,
+    unlockerEnabled: unlockerEnabled(),
+    error: lastError,
+  };
 }

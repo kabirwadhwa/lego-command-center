@@ -10,7 +10,7 @@ jest.mock("@/services/scouting/sources", () => ({
     skippedNonEur: 0,
     error: null,
   })),
-  scanWeb: jest.fn(async () => ({ offers: [], unverified: [], queries: 3, pagesChecked: 0, aiChecked: 0, error: null })),
+  scanWeb: jest.fn(async () => ({ offers: [], unverified: [], queries: 3, pagesChecked: 0, aiChecked: 0, unlockerUsed: 0, unlockerEnabled: false, error: null })),
 }));
 jest.mock("@/services/pricing/setFacts/setFactsService", () => ({
   lookupSet: jest.fn(async () => ({

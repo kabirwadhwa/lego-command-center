@@ -22,17 +22,33 @@ interface SidebarProps {
 export default function Sidebar({ userRole }: SidebarProps) {
   const pathname = usePathname();
 
-  const navigation = [
-    { name: "Dashboard", href: "/", icon: LayoutDashboard },
-    { name: "Inventory", href: "/inventory", icon: Package },
-    { name: "Sales", href: "/sales", icon: ShoppingBag },
-    { name: "Purchases", href: "/purchases", icon: ShoppingCart },
-    { name: "Receiving", href: "/receiving", icon: ScanBarcode },
-    { name: "Pricing", href: "/pricing", icon: Tags },
-    { name: "Marketplaces", href: "/marketplaces", icon: Globe },
-    { name: "Analytics", href: "/analytics", icon: BarChart3 },
-    { name: "Alerts", href: "/alerts", icon: AlertTriangle },
-    { name: "Audit Logs", href: "/audit-logs", icon: History },
+  // Order follows the stock flow: buy → receive → stock, then sell, then overview.
+  const sections = [
+    {
+      title: "Stock",
+      items: [
+        { name: "Purchases", href: "/purchases", icon: ShoppingCart },
+        { name: "Receiving", href: "/receiving", icon: ScanBarcode },
+        { name: "Inventory", href: "/inventory", icon: Package },
+      ],
+    },
+    {
+      title: "Sell",
+      items: [
+        { name: "Pricing", href: "/pricing", icon: Tags },
+        { name: "Sales", href: "/sales", icon: ShoppingBag },
+        { name: "Marketplaces", href: "/marketplaces", icon: Globe },
+      ],
+    },
+    {
+      title: "Overview",
+      items: [
+        { name: "Dashboard", href: "/", icon: LayoutDashboard },
+        { name: "Analytics", href: "/analytics", icon: BarChart3 },
+        { name: "Alerts", href: "/alerts", icon: AlertTriangle },
+        { name: "Audit Logs", href: "/audit-logs", icon: History },
+      ],
+    },
   ];
 
 
@@ -57,30 +73,32 @@ export default function Sidebar({ userRole }: SidebarProps) {
 
       {/* Main Navigation Links */}
       <div className="flex-1 overflow-y-auto px-4 py-6 space-y-7">
-        <div className="space-y-1">
-          <span className="px-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest block mb-2 select-none">
-            Core Operations
-          </span>
-          <nav className="space-y-1">
-            {navigation.map((item) => {
-              const isActive = pathname === item.href;
-              return (
-                <Link
-                  key={item.name}
-                  href={item.href}
-                  className={`flex items-center gap-3 px-3 py-2 text-xs font-semibold rounded-lg transition-all duration-200 ${
-                    isActive
-                      ? "bg-blue-600 text-white shadow-sm"
-                      : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/60"
-                  }`}
-                >
-                  <item.icon className="w-4 h-4 shrink-0" />
-                  {item.name}
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
+        {sections.map((section) => (
+          <div key={section.title} className="space-y-1">
+            <span className="px-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest block mb-2 select-none">
+              {section.title}
+            </span>
+            <nav className="space-y-1">
+              {section.items.map((item) => {
+                const isActive = item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                return (
+                  <Link
+                    key={item.name}
+                    href={item.href}
+                    className={`flex items-center gap-3 px-3 py-2 text-xs font-semibold rounded-lg transition-all duration-200 ${
+                      isActive
+                        ? "bg-blue-600 text-white shadow-sm"
+                        : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/60"
+                    }`}
+                  >
+                    <item.icon className="w-4 h-4 shrink-0" />
+                    {item.name}
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
+        ))}
 
       </div>
 

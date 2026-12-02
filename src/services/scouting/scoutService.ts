@@ -1,0 +1,310 @@
+/**
+ * Scouting — find where a set can be bought below what we can sell it for.
+ *
+ * Phase 1 (manual): scoutSet() for a set / EAN, results shown and saved to the
+ * watchlist by a person.
+ * Phase 2 (automation, demo): ScoutRule lists sets + markets + thresholds;
+ * runScoutRule() scouts them and puts qualifying offers in "To review".
+ * Nothing is ever bought automatically.
+ */
+
+import prisma from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
+import { lookupSet } from "@/services/pricing/setFacts/setFactsService";
+import { prismaFactsStore } from "@/services/pricing/setFacts/catalogCache";
+import type { SetFacts } from "@/services/pricing/setFacts/types";
+import {
+  DemandContext,
+  EvaluationSettings,
+  Evaluation,
+  DEFAULT_SETTINGS,
+  evaluateOffer,
+  pickReference,
+  Reference,
+  confidenceRank,
+} from "./evaluate";
+import { RawOffer, scanBrickLink, scanWeb } from "./sources";
+
+export interface ScoutOptions extends Partial<EvaluationSettings> {
+  countries?: string[];
+  hosts?: string[];
+  sellerCountries?: string[];
+  includeBrickLink?: boolean;
+  includeWeb?: boolean;
+  condition?: "NEW" | "USED" | "ANY";
+}
+
+export interface ScoredOffer extends RawOffer {
+  evaluation: Evaluation;
+  fingerprint: string;
+}
+
+export interface ScoutResult {
+  setNumber: string;
+  facts: Pick<
+    SetFacts,
+    "name" | "theme" | "year" | "pieces" | "imageUrl" | "rrp" | "status" | "retirementDate" | "currentValueNew" | "usedValue" | "sourceUrl" | "cacheNote" | "resolutionError"
+  > & { retirementSource: string | null; observedAt: string | null };
+  reference: Reference & { brickEconomyNew: number | null; brickLinkSoldNew: number | null; ourAvgSale: number | null };
+  demand: DemandContext & { velocityPerMonth: number };
+  brickLink: { storesWithStock: number; soldNewUnits6m: number; error: string | null };
+  web: { queries: number; error: string | null };
+  offers: ScoredOffer[];
+  settings: EvaluationSettings;
+}
+
+const DAY = 24 * 3600 * 1000;
+
+export function fingerprintOf(setNumber: string, o: Pick<RawOffer, "source" | "seller" | "condition">): string {
+  return `${o.source}|${(o.seller || "").toLowerCase()}|${setNumber}|${o.condition}`;
+}
+
+/** Our own position in a set: stock, inbound purchases, sales in the last 90 days. */
+export async function demandFor(setNumber: string): Promise<DemandContext & { avgSale: number | null }> {
+  const base = setNumber.replace(/-\d+$/, "");
+  const since = new Date(Date.now() - 90 * DAY);
+  const [stock, inboundItems, sales] = await Promise.all([
+    prisma.inventoryBalance.aggregate({
+      where: { productVariant: { product: { setNumber: base } }, inventoryAccount: { type: "COMPANY" } },
+      _sum: { quantity: true },
+    }),
+    prisma.purchaseItem.findMany({
+      where: { productVariant: { product: { setNumber: base } }, purchase: { status: { in: ["PENDING", "PARTIALLY_RECEIVED"] } } },
+      select: { quantity: true, receivedQuantity: true },
+    }),
+    prisma.saleItem.findMany({
+      where: { productVariant: { product: { setNumber: base } }, sale: { saleDate: { gte: since }, status: "COMPLETED" } },
+      select: { quantity: true, lineRevenue: true },
+    }),
+  ]);
+  const sold = sales.reduce((a, s) => a + s.quantity, 0);
+  const revenue = sales.reduce((a, s) => a + Number(s.lineRevenue), 0);
+  return {
+    stock: Math.max(0, stock._sum.quantity ?? 0),
+    inbound: inboundItems.reduce((a, i) => a + Math.max(0, i.quantity - i.receivedQuantity), 0),
+    sold90d: sold,
+    avgSale: sold > 0 ? Math.round((revenue / sold) * 100) / 100 : null,
+  };
+}
+
+/** Scouts one set across BrickLink stores and web shops. */
+export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<ScoutResult> {
+  const settings: EvaluationSettings = {
+    sellChannel: opts.sellChannel ?? DEFAULT_SETTINGS.sellChannel,
+    targetMarginPct: opts.targetMarginPct ?? DEFAULT_SETTINGS.targetMarginPct,
+    shippingPerUnit: opts.shippingPerUnit ?? DEFAULT_SETTINGS.shippingPerUnit,
+  };
+  const facts = await lookupSet(input, { store: prismaFactsStore });
+  const setNumber = (facts.setNumber || input).replace(/-\d+$/, "");
+
+  const [demand, bl, web] = await Promise.all([
+    demandFor(setNumber),
+    opts.includeBrickLink === false
+      ? Promise.resolve(null)
+      : scanBrickLink(setNumber, { sellerCountries: opts.sellerCountries }),
+    opts.includeWeb === false
+      ? Promise.resolve(null)
+      : scanWeb(setNumber, facts.name, { countries: opts.countries?.length ? opts.countries : ["BE", "NL", "DE"], hosts: opts.hosts }),
+  ]);
+
+  const refInputs = { brickEconomyNew: facts.currentValueNew, brickLinkSoldNew: bl?.soldNewAvg ?? null, ourAvgSale: demand.avgSale };
+  const reference = pickReference(refInputs);
+  const usedRef = pickReference({ brickEconomyNew: facts.usedValue, brickLinkSoldNew: null, ourAvgSale: null });
+
+  const wanted = opts.condition ?? "NEW";
+  const raw = [...(bl?.offers ?? []), ...(web?.offers ?? [])].filter((o) => wanted === "ANY" || o.condition === wanted);
+
+  const offers: ScoredOffer[] = raw
+    .filter((o) => {
+      // Search snippets sometimes carry a different price (shipping, a part, a
+      // monthly instalment). Keep only prices in a plausible band around the reference.
+      if (o.priceFrom !== "SNIPPET" || !reference.price) return true;
+      return o.askPrice >= reference.price * 0.25 && o.askPrice <= reference.price * 3;
+    })
+    .map((o) => {
+      const ref = o.condition === "USED" ? usedRef : reference;
+      return {
+        ...o,
+        fingerprint: fingerprintOf(setNumber, o),
+        evaluation: evaluateOffer(o, ref, demand, settings),
+      };
+    })
+    .sort((a, b) => a.askPrice - b.askPrice);
+
+  return {
+    setNumber,
+    facts: {
+      name: facts.name,
+      theme: facts.theme,
+      year: facts.year,
+      pieces: facts.pieces,
+      imageUrl: facts.imageUrl ?? null,
+      rrp: facts.rrp,
+      status: facts.status,
+      retirementDate: facts.retirementDate,
+      retirementSource: facts.retirementDate || facts.status !== "UNKNOWN" ? "BrickEconomy" : null,
+      observedAt: facts.fetchedAt ?? null,
+      currentValueNew: facts.currentValueNew,
+      usedValue: facts.usedValue,
+      sourceUrl: facts.sourceUrl,
+      cacheNote: facts.cacheNote ?? null,
+      resolutionError: facts.resolutionError,
+    },
+    reference: { ...reference, ...refInputs },
+    demand: { stock: demand.stock, inbound: demand.inbound, sold90d: demand.sold90d, velocityPerMonth: Math.round((demand.sold90d / 3) * 10) / 10 },
+    brickLink: { storesWithStock: bl?.storesWithStock ?? 0, soldNewUnits6m: bl?.soldNewUnits ?? 0, error: bl?.error ?? null },
+    web: { queries: web?.queries ?? 0, error: web?.error ?? null },
+    offers,
+    settings,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Watchlist                                                           */
+/* ------------------------------------------------------------------ */
+
+const dec = (n: number | null | undefined) => (n === null || n === undefined ? null : new Prisma.Decimal(n.toFixed(2)));
+
+export async function saveOffer(
+  result: Pick<ScoutResult, "setNumber" | "facts">,
+  offer: ScoredOffer,
+  meta: { status?: string; origin?: "MANUAL" | "AUTO"; ruleId?: string | null }
+): Promise<{ id: string; created: boolean }> {
+  const e = offer.evaluation;
+  const data = {
+    setNumber: result.setNumber,
+    name: result.facts.name,
+    imageUrl: result.facts.imageUrl,
+    source: offer.source,
+    seller: offer.seller,
+    host: offer.host,
+    country: offer.country,
+    url: offer.url,
+    condition: offer.condition,
+    askPrice: dec(offer.askPrice)!,
+    currency: offer.currency,
+    quantityAvailable: offer.quantityAvailable,
+    referencePrice: dec(e.referencePrice),
+    referenceBasis: e.referenceBasis,
+    discountPct: e.discountPct,
+    expectedProfit: dec(e.expectedProfit),
+    maxBuyPrice: dec(e.maxBuyPrice),
+    suggestedQty: e.suggestedQty,
+    maxBudget: dec(e.maxBudget),
+    confidence: e.confidence,
+    verdict: e.verdict,
+    reasons: e.reasons.join(" · "),
+    observedAt: new Date(),
+  };
+  const existing = await prisma.scoutItem.findUnique({ where: { fingerprint: offer.fingerprint }, select: { id: true, status: true } });
+  if (existing) {
+    // Refresh the numbers; a decision already taken stays.
+    await prisma.scoutItem.update({ where: { id: existing.id }, data });
+    return { id: existing.id, created: false };
+  }
+  const row = await prisma.scoutItem.create({
+    data: {
+      ...data,
+      fingerprint: offer.fingerprint,
+      status: meta.status ?? "WATCHLIST",
+      origin: meta.origin ?? "MANUAL",
+      ruleId: meta.ruleId ?? null,
+    },
+  });
+  return { id: row.id, created: true };
+}
+
+export const SCOUT_STATUSES = ["WATCHLIST", "TO_REVIEW", "APPROVED", "REJECTED"] as const;
+
+/* ------------------------------------------------------------------ */
+/* Phase 2: rules (demo)                                               */
+/* ------------------------------------------------------------------ */
+
+export function splitList(s: string | null | undefined): string[] {
+  return (s ?? "")
+    .split(/[\s,;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+export interface RuleRunSummary {
+  runId: string;
+  setsScouted: number;
+  webQueries: number;
+  offersSeen: number;
+  itemsCreated: number;
+  qualifying: number;
+  errors: string[];
+}
+
+type Rule = Awaited<ReturnType<typeof prisma.scoutRule.findUniqueOrThrow>>;
+
+/** Runs one rule: scouts its sets and puts qualifying offers in "To review". */
+export async function runScoutRule(rule: Rule, trigger: "MANUAL" | "SCHEDULE"): Promise<RuleRunSummary> {
+  const run = await prisma.scoutRun.create({ data: { ruleId: rule.id, trigger } });
+  const sets = splitList(rule.setNumbers).slice(0, Math.max(1, rule.maxSetsPerRun));
+  const s: RuleRunSummary = { runId: run.id, setsScouted: 0, webQueries: 0, offersSeen: 0, itemsCreated: 0, qualifying: 0, errors: [] };
+  try {
+    for (const set of sets) {
+      const res = await scoutSet(set, {
+        countries: splitList(rule.countries),
+        hosts: splitList(rule.hosts),
+        sellerCountries: splitList(rule.sellerCountries),
+        includeBrickLink: rule.includeBrickLink,
+        includeWeb: rule.includeWeb,
+        sellChannel: rule.sellChannel,
+        targetMarginPct: rule.targetMarginPct,
+      });
+      s.setsScouted++;
+      s.webQueries += res.web.queries;
+      s.offersSeen += res.offers.length;
+      if (res.web.error && res.web.queries > 0) s.errors.push(`${set}: ${res.web.error}`);
+      if (res.brickLink.error) s.errors.push(`${set}: ${res.brickLink.error}`);
+      for (const o of res.offers) {
+        const e = o.evaluation;
+        const ok =
+          e.verdict === "BUY" &&
+          (e.discountPct ?? -1) >= rule.minDiscountPct &&
+          (rule.maxUnitPrice === null || o.askPrice <= rule.maxUnitPrice) &&
+          confidenceRank(e.confidence) >= confidenceRank(rule.minConfidence);
+        if (!ok) continue;
+        s.qualifying++;
+        const saved = await saveOffer(res, o, { status: "TO_REVIEW", origin: "AUTO", ruleId: rule.id });
+        if (saved.created) s.itemsCreated++;
+      }
+    }
+    await prisma.scoutRun.update({
+      where: { id: run.id },
+      data: { status: "OK", finishedAt: new Date(), setsScouted: s.setsScouted, webQueries: s.webQueries, offersSeen: s.offersSeen, itemsCreated: s.itemsCreated, error: s.errors.length ? s.errors.slice(0, 5).join(" | ") : null },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    s.errors.push(msg);
+    await prisma.scoutRun.update({ where: { id: run.id }, data: { status: "ERROR", finishedAt: new Date(), error: msg.slice(0, 1000) } });
+  }
+  await prisma.scoutRule.update({
+    where: { id: rule.id },
+    data: { lastRunAt: new Date(), lastRunSummary: JSON.stringify(s) },
+  });
+  return s;
+}
+
+/**
+ * Runs every active rule whose interval has elapsed. Claims each rule by
+ * moving lastRunAt first, so two callers (cron + page visit) never run the
+ * same rule twice.
+ */
+export async function runDueRules(trigger: "SCHEDULE" | "MANUAL" = "SCHEDULE"): Promise<RuleRunSummary[]> {
+  const rules = await prisma.scoutRule.findMany({ where: { active: true } });
+  const out: RuleRunSummary[] = [];
+  for (const rule of rules) {
+    const due = new Date(Date.now() - rule.intervalHours * 3600 * 1000);
+    const claimed = await prisma.scoutRule.updateMany({
+      where: { id: rule.id, OR: [{ lastRunAt: null }, { lastRunAt: { lt: due } }] },
+      data: { lastRunAt: new Date() },
+    });
+    if (claimed.count === 0) continue;
+    out.push(await runScoutRule(rule, trigger));
+  }
+  return out;
+}

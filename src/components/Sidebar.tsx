@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   History,
   ScanBarcode,
+  Radar,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -22,11 +23,12 @@ interface SidebarProps {
 export default function Sidebar({ userRole }: SidebarProps) {
   const pathname = usePathname();
 
-  // Order follows the stock flow: buy → receive → stock, then sell, then overview.
+  // Order follows the stock flow: scout → buy → receive → stock, then sell, then overview.
   const sections = [
     {
       title: "Stock",
       items: [
+        { name: "Scouting", href: "/scouting", icon: Radar },
         { name: "Purchases", href: "/purchases", icon: ShoppingCart },
         { name: "Receiving", href: "/receiving", icon: ScanBarcode },
         { name: "Inventory", href: "/inventory", icon: Package },

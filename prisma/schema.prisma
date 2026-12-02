@@ -560,3 +560,89 @@ model IntegrationSync {
   lastOrderSyncAt DateTime?
   updatedAt       DateTime  @updatedAt
 }
+
+// ---------------------------------------------------------------------------
+// Scouting: buying opportunities found by search (manual) or by rules (auto).
+// Nothing is ever bought automatically: items only move
+// WATCHLIST -> TO_REVIEW -> APPROVED / REJECTED by a person.
+// ---------------------------------------------------------------------------
+model ScoutItem {
+  id                String    @id @default(uuid())
+  fingerprint       String    @unique // source|seller|set|condition — one row per offer
+  setNumber         String
+  name              String?
+  imageUrl          String?
+  source            String // BRICKLINK | WEB
+  seller            String?
+  host              String?
+  country           String?
+  url               String?
+  condition         String    @default("NEW")
+  askPrice          Decimal   @db.Decimal(12, 2)
+  currency          String    @default("EUR")
+  quantityAvailable Int?
+  referencePrice    Decimal?  @db.Decimal(12, 2) // what we expect to sell for
+  referenceBasis    String?
+  discountPct       Float?
+  expectedProfit    Decimal?  @db.Decimal(12, 2) // per unit, after channel fees
+  maxBuyPrice       Decimal?  @db.Decimal(12, 2)
+  suggestedQty      Int?
+  maxBudget         Decimal?  @db.Decimal(12, 2)
+  confidence        String // HIGH | MEDIUM | LOW
+  verdict           String // BUY | MAYBE | PASS
+  reasons           String? // plain-language explanation
+  status            String    @default("WATCHLIST") // WATCHLIST | TO_REVIEW | APPROVED | REJECTED
+  origin            String    @default("MANUAL") // MANUAL | AUTO
+  ruleId            String?
+  notes             String?
+  decidedBy         String?
+  decidedAt         DateTime?
+  observedAt        DateTime  @default(now())
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([status])
+  @@index([setNumber])
+}
+
+model ScoutRule {
+  id               String    @id @default(uuid())
+  name             String
+  active           Boolean   @default(false)
+  setNumbers       String // comma/space separated
+  countries        String    @default("BE,NL,DE") // web search markets
+  hosts            String? // optional allow-list of shop domains
+  includeBrickLink Boolean   @default(true)
+  includeWeb       Boolean   @default(true)
+  sellerCountries  String? // BrickLink seller countries allowed, e.g. "BE,NL,DE,FR,LU"
+  minDiscountPct   Float     @default(20)
+  maxUnitPrice     Float?
+  minConfidence    String    @default("MEDIUM")
+  targetMarginPct  Float     @default(20)
+  sellChannel      String    @default("SHOPIFY")
+  intervalHours    Int       @default(3)
+  maxSetsPerRun    Int       @default(10)
+  lastRunAt        DateTime?
+  lastRunSummary   String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  runs ScoutRun[]
+}
+
+model ScoutRun {
+  id           String    @id @default(uuid())
+  ruleId       String
+  rule         ScoutRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  trigger      String // MANUAL | SCHEDULE
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
+  status       String    @default("RUNNING") // RUNNING | OK | ERROR
+  setsScouted  Int       @default(0)
+  webQueries   Int       @default(0)
+  offersSeen   Int       @default(0)
+  itemsCreated Int       @default(0)
+  error        String?
+
+  @@index([ruleId, startedAt])
+}

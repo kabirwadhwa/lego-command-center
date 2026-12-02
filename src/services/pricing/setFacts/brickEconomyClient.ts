@@ -287,3 +287,36 @@ export async function fetchUsage(fetcher: Fetcher = defaultFetcher): Promise<Usa
     resetsAt: str(d.resets_at),
   };
 }
+
+export interface SearchHit {
+  setNumber: string;
+  name: string | null;
+  theme: string | null;
+  year: number | null;
+  pieces: number | null;
+}
+
+/**
+ * `GET /search/sets` by words (set number, name, theme) or by EAN/UPC barcode.
+ * Costs one quota call and returns no values; look sets up individually for those.
+ */
+export async function searchSets(
+  q: { query?: string; barcode?: string; limit?: number },
+  fetcher: Fetcher = defaultFetcher
+): Promise<SearchHit[]> {
+  const params = new URLSearchParams();
+  if (q.barcode) params.set("barcode", q.barcode);
+  else params.set("query", q.query ?? "");
+  params.set("limit", String(q.limit ?? 30));
+  const d = await getData(`/search/sets?${params.toString()}`, fetcher);
+  const sets = Array.isArray(d.sets) ? (d.sets as Record<string, unknown>[]) : [];
+  return sets
+    .map((s) => ({
+      setNumber: str(s.set_number) ?? "",
+      name: str(s.name),
+      theme: str(s.theme),
+      year: num(s.year),
+      pieces: num(s.pieces_count),
+    }))
+    .filter((s) => s.setNumber);
+}

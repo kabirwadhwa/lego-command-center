@@ -397,7 +397,12 @@ export class BrickLinkDirectClient {
 
     const listings: BrickLinkDirectListing[] = [];
     for (const raw of data.list) {
-      const priceObj = parseBrickLinkPriceString(raw.mDisplaySalePrice) || parseBrickLinkPriceString(raw.mInvSalePrice);
+      // Prefer whichever of the two prices is in EUR: the display price follows
+      // the viewer's location, the inventory price is the seller's own currency.
+      const displayPrice = parseBrickLinkPriceString(raw.mDisplaySalePrice);
+      const invPrice = parseBrickLinkPriceString(raw.mInvSalePrice);
+      const priceObj =
+        [displayPrice, invPrice].find((p) => p && p.currency === "EUR") || displayPrice || invPrice;
       if (!priceObj || priceObj.price <= 0) continue;
 
       const codeComplete = (raw.codeComplete === "S" || raw.codeComplete === "C" || raw.codeComplete === "B")

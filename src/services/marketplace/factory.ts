@@ -37,6 +37,9 @@ export class MarketplaceFactory {
       if (shopToken) mergedCreds.accessToken = shopToken;
       if (process.env.SHOPIFY_CLIENT_ID) mergedCreds.clientId = process.env.SHOPIFY_CLIENT_ID.trim();
       if (process.env.SHOPIFY_CLIENT_SECRET) mergedCreds.clientSecret = process.env.SHOPIFY_CLIENT_SECRET.trim();
+      // Environment credentials win over anything saved earlier in the database:
+      // an old saved token must not shadow the Dev Dashboard client credentials.
+      if (!shopToken && process.env.SHOPIFY_CLIENT_ID && process.env.SHOPIFY_CLIENT_SECRET) delete mergedCreds.accessToken;
       // Shopify signs webhooks with the app's client secret.
       const webhookSecret = process.env.SHOPIFY_WEBHOOK_SECRET || process.env.SHOPIFY_CLIENT_SECRET;
       if (webhookSecret) mergedCreds.webhookSecret = webhookSecret;

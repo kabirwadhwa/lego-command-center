@@ -221,3 +221,25 @@ export async function createDemoRuleAction() {
   revalidatePath("/scouting");
   return { success: true as const, id: rule.id };
 }
+
+export interface RecheckResult {
+  status: string;
+  price: number | null;
+  availability: string | null;
+  reason: string;
+  checkedAt: string;
+}
+
+/** Re-reads a shop page right now (before buying), with the same proof rules as the scan. */
+export async function recheckOfferAction(url: string, setNumber: string): Promise<RecheckResult> {
+  await checkRole([UserRole.VIEWER, ...EDITORS]);
+  const { verifyPage } = await import("@/services/scouting/pageVerify");
+  const v = await verifyPage(url, setNumber.replace(/-\d+$/, ""));
+  return {
+    status: v.status,
+    price: v.status === "VERIFIED" ? v.product?.price ?? null : null,
+    availability: v.product?.availability ?? null,
+    reason: v.reason,
+    checkedAt: v.checkedAt,
+  };
+}

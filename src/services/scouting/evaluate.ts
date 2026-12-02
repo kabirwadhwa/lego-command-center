@@ -80,11 +80,12 @@ export function suggestQuantity(ctx: DemandContext, available: number | null): {
 export interface OfferInput {
   askPrice: number;
   currency: string;
-  /** How the price was obtained: a structured listing or a search snippet. */
-  priceFrom: "LISTING" | "SNIPPET";
+  /** How the price was proven: a BrickLink lot price or the live product page. */
+  priceFrom: "LISTING" | "PAGE";
   /** True when the set number is confirmed in the offer title/URL. */
   exactMatch: boolean;
   quantityAvailable: number | null;
+  availability?: "IN_STOCK" | "OUT_OF_STOCK" | "PREORDER" | "UNKNOWN";
 }
 
 export interface EvaluationSettings {
@@ -153,18 +154,21 @@ export function evaluateOffer(
   let score = 0;
   if (ref.agreeing >= 2) score += 2;
   else if (ref.agreeing === 1) score += 1;
-  if (offer.priceFrom === "LISTING") score += 1;
+  score += 1; // every shown price is proven (BrickLink lot or live product page)
   if (offer.exactMatch) score += 1;
   const confidence: Confidence = score >= 4 ? "HIGH" : score >= 2 ? "MEDIUM" : "LOW";
   if (ref.agreeing >= 2) reasons.push("Reference confirmed by 2+ sources");
-  if (offer.priceFrom === "SNIPPET") reasons.push("Price read from a search result — check it on the page");
+  if (offer.availability === "PREORDER") reasons.push("Pre-order");
+  if (offer.availability === "UNKNOWN") reasons.push("Page does not state stock");
   if (!offer.exactMatch) reasons.push("Set number not confirmed in the listing");
 
   const q = suggestQuantity(ctx, offer.quantityAvailable);
   reasons.push(q.why);
 
   let verdict: Verdict = "PASS";
-  if (ref.price === null) {
+  if (offer.availability === "OUT_OF_STOCK") {
+    reasons.push("Out of stock at this shop right now");
+  } else if (ref.price === null) {
     reasons.push("No reference price — cannot judge");
   } else if (maxBuyPrice !== null && landed <= maxBuyPrice) {
     verdict = "BUY";

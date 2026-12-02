@@ -23,7 +23,8 @@ import {
   Reference,
   confidenceRank,
 } from "./evaluate";
-import { RawOffer, scanBrickLink, scanWeb } from "./sources";
+import { RawOffer, Unverified, scanBrickLink, scanWeb } from "./sources";
+import { aiEnabled } from "./aiVerify";
 
 export interface ScoutOptions extends Partial<EvaluationSettings> {
   countries?: string[];
@@ -47,8 +48,8 @@ export interface ScoutResult {
   > & { retirementSource: string | null; observedAt: string | null };
   reference: Reference & { brickEconomyNew: number | null; brickLinkSoldNew: number | null; ourAvgSale: number | null };
   demand: DemandContext & { velocityPerMonth: number };
-  brickLink: { storesWithStock: number; soldNewUnits6m: number; error: string | null };
-  web: { queries: number; error: string | null };
+  brickLink: { storesWithStock: number; soldNewUnits6m: number; skippedNonEur: number; error: string | null };
+  web: { queries: number; pagesChecked: number; aiChecked: number; aiEnabled: boolean; error: string | null; unverified: Unverified[] };
   offers: ScoredOffer[];
   settings: EvaluationSettings;
 }
@@ -97,6 +98,8 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
   const facts = await lookupSet(input, { store: prismaFactsStore });
   const setNumber = (facts.setNumber || input).replace(/-\d+$/, "");
 
+  // Plausible price band for this set: keeps accessories, parts and placeholder prices out.
+  const anchor = Math.max(facts.rrp ?? 0, facts.currentValueNew ?? 0);
   const [demand, bl, web] = await Promise.all([
     demandFor(setNumber),
     opts.includeBrickLink === false
@@ -104,7 +107,13 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
       : scanBrickLink(setNumber, { sellerCountries: opts.sellerCountries }),
     opts.includeWeb === false
       ? Promise.resolve(null)
-      : scanWeb(setNumber, facts.name, { countries: opts.countries?.length ? opts.countries : ["BE", "NL", "DE"], hosts: opts.hosts }),
+      : scanWeb(setNumber, facts.name, {
+          countries: opts.countries?.length ? opts.countries : ["BE", "NL", "DE"],
+          hosts: opts.hosts,
+          ean: facts.ean ?? null,
+          minPrice: anchor > 0 ? Math.round(anchor * 0.35) : null,
+          maxPrice: anchor > 0 ? Math.round(anchor * 3) : null,
+        }),
   ]);
 
   const refInputs = { brickEconomyNew: facts.currentValueNew, brickLinkSoldNew: bl?.soldNewAvg ?? null, ourAvgSale: demand.avgSale };
@@ -115,12 +124,6 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
   const raw = [...(bl?.offers ?? []), ...(web?.offers ?? [])].filter((o) => wanted === "ANY" || o.condition === wanted);
 
   const offers: ScoredOffer[] = raw
-    .filter((o) => {
-      // Search snippets sometimes carry a different price (shipping, a part, a
-      // monthly instalment). Keep only prices in a plausible band around the reference.
-      if (o.priceFrom !== "SNIPPET" || !reference.price) return true;
-      return o.askPrice >= reference.price * 0.25 && o.askPrice <= reference.price * 3;
-    })
     .map((o) => {
       const ref = o.condition === "USED" ? usedRef : reference;
       return {
@@ -129,7 +132,10 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
         evaluation: evaluateOffer(o, ref, demand, settings),
       };
     })
-    .sort((a, b) => a.askPrice - b.askPrice);
+    .sort(
+      (a, b) =>
+        Number(a.availability === "OUT_OF_STOCK") - Number(b.availability === "OUT_OF_STOCK") || a.askPrice - b.askPrice
+    );
 
   return {
     setNumber,
@@ -152,8 +158,20 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
     },
     reference: { ...reference, ...refInputs },
     demand: { stock: demand.stock, inbound: demand.inbound, sold90d: demand.sold90d, velocityPerMonth: Math.round((demand.sold90d / 3) * 10) / 10 },
-    brickLink: { storesWithStock: bl?.storesWithStock ?? 0, soldNewUnits6m: bl?.soldNewUnits ?? 0, error: bl?.error ?? null },
-    web: { queries: web?.queries ?? 0, error: web?.error ?? null },
+    brickLink: {
+      storesWithStock: bl?.storesWithStock ?? 0,
+      soldNewUnits6m: bl?.soldNewUnits ?? 0,
+      skippedNonEur: bl?.skippedNonEur ?? 0,
+      error: bl?.error ?? null,
+    },
+    web: {
+      queries: web?.queries ?? 0,
+      pagesChecked: web?.pagesChecked ?? 0,
+      aiChecked: web?.aiChecked ?? 0,
+      aiEnabled: aiEnabled(),
+      error: web?.error ?? null,
+      unverified: web?.unverified ?? [],
+    },
     offers,
     settings,
   };
@@ -193,7 +211,7 @@ export async function saveOffer(
     maxBudget: dec(e.maxBudget),
     confidence: e.confidence,
     verdict: e.verdict,
-    reasons: e.reasons.join(" · "),
+    reasons: [offer.evidence, offer.checkedAt ? `checked ${offer.checkedAt.slice(0, 16).replace("T", " ")} UTC` : null, ...e.reasons].filter(Boolean).join(" · "),
     observedAt: new Date(),
   };
   const existing = await prisma.scoutItem.findUnique({ where: { fingerprint: offer.fingerprint }, select: { id: true, status: true } });

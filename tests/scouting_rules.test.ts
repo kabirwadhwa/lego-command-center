@@ -1,15 +1,16 @@
 jest.mock("@/services/scouting/sources", () => ({
   scanBrickLink: jest.fn(async () => ({
     offers: [
-      { source: "BRICKLINK", seller: "Cheap Bricks", host: "bricklink.com", country: "NL", url: "https://store.bricklink.com/cheap", title: "Titanic", askPrice: 400, currency: "EUR", quantityAvailable: 3, condition: "NEW", priceFrom: "LISTING", exactMatch: true },
-      { source: "BRICKLINK", seller: "Pricey", host: "bricklink.com", country: "DE", url: null, title: "Titanic", askPrice: 590, currency: "EUR", quantityAvailable: 1, condition: "NEW", priceFrom: "LISTING", exactMatch: true },
+      { source: "BRICKLINK", seller: "Cheap Bricks", host: "bricklink.com", country: "NL", url: "https://store.bricklink.com/cheap", title: "Titanic", askPrice: 400, currency: "EUR", quantityAvailable: 3, condition: "NEW", priceFrom: "LISTING", exactMatch: true, availability: "IN_STOCK", evidence: "BrickLink lot", checkedAt: "2026-12-02T10:00:00.000Z", aiStatus: null },
+      { source: "BRICKLINK", seller: "Pricey", host: "bricklink.com", country: "DE", url: null, title: "Titanic", askPrice: 590, currency: "EUR", quantityAvailable: 1, condition: "NEW", priceFrom: "LISTING", exactMatch: true, availability: "IN_STOCK", evidence: "BrickLink lot", checkedAt: "2026-12-02T10:00:00.000Z", aiStatus: null },
     ],
     soldNewAvg: 610,
     soldNewUnits: 40,
     storesWithStock: 2,
+    skippedNonEur: 0,
     error: null,
   })),
-  scanWeb: jest.fn(async () => ({ offers: [], queries: 3, error: null })),
+  scanWeb: jest.fn(async () => ({ offers: [], unverified: [], queries: 3, pagesChecked: 0, aiChecked: 0, error: null })),
 }));
 jest.mock("@/services/pricing/setFacts/setFactsService", () => ({
   lookupSet: jest.fn(async () => ({

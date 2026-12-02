@@ -10,18 +10,20 @@ import { ResolvedLegoProduct } from "../src/services/catalog/productIdentificati
 describe("BrickLink Direct Client & Workaround Tests", () => {
   describe("parseBrickLinkPriceString", () => {
     it("parses EUR prices with currency symbol or code", () => {
-      expect(parseBrickLinkPriceString("EUR 649.99")).toEqual({ price: 649.99, currency: "EUR" });
-      expect(parseBrickLinkPriceString("EUR 1,766.45")).toEqual({ price: 1766.45, currency: "EUR" });
+      expect(parseBrickLinkPriceString("EUR 649.99")).toMatchObject({ price: 649.99, currency: "EUR" });
+      expect(parseBrickLinkPriceString("EUR 1,766.45")).toMatchObject({ price: 1766.45, currency: "EUR" });
     });
 
     it("parses converted prices with tilde prefix (~EUR)", () => {
-      expect(parseBrickLinkPriceString("~EUR 576.24")).toEqual({ price: 576.24, currency: "EUR" });
-      expect(parseBrickLinkPriceString("~EUR 292.82")).toEqual({ price: 292.82, currency: "EUR" });
+      expect(parseBrickLinkPriceString("~EUR 576.24")).toMatchObject({ price: 576.24, currency: "EUR" });
+      expect(parseBrickLinkPriceString("~EUR 292.82")).toMatchObject({ price: 292.82, currency: "EUR" });
+      // a conversion BrickLink made, not a price the seller set — scouting ignores these
+      expect(parseBrickLinkPriceString("~EUR 576.24")?.approx).toBe(true);
     });
 
     it("parses USD prices correctly", () => {
-      expect(parseBrickLinkPriceString("US $1,999.00")).toEqual({ price: 1999.0, currency: "USD" });
-      expect(parseBrickLinkPriceString("US $483.00")).toEqual({ price: 483.0, currency: "USD" });
+      expect(parseBrickLinkPriceString("US $1,999.00")).toMatchObject({ price: 1999.0, currency: "USD" });
+      expect(parseBrickLinkPriceString("US $483.00")).toMatchObject({ price: 483.0, currency: "USD" });
     });
 
     it("returns null for invalid or empty inputs", () => {

@@ -32,6 +32,9 @@ export interface BrickLinkDirectListing {
   sellerFeedbackScore: number;
   sellerCountryCode: string;
   description: string;
+  /** The seller's own asking price and currency (exact, no conversion). */
+  invPrice: number | null;
+  invCurrency: string | null;
 }
 
 export interface BrickLinkDirectSaleTransaction {
@@ -70,8 +73,12 @@ const MONTH_MAP: Record<string, number> = {
 /**
  * Parses raw BrickLink price string like "EUR 649.99", "~EUR 576.24", "US $1,999.00".
  */
-export function parseBrickLinkPriceString(str: string | null | undefined): { price: number; currency: string } | null {
+export function parseBrickLinkPriceString(
+  str: string | null | undefined
+): { price: number; currency: string; approx: boolean } | null {
   if (!str) return null;
+  // "~EUR 576.24" is BrickLink's own currency conversion, not the seller's price.
+  const approx = str.includes("~");
   const clean = str.replace(/[~]/g, "").trim();
   const m = clean.match(/^([A-Za-z$ ]+?)\s*([\d,]+\.?\d*)$/);
   if (!m) return null;
@@ -85,7 +92,7 @@ export function parseBrickLinkPriceString(str: string | null | undefined): { pri
   else if (rawCurr.includes("GBP") || rawCurr.includes("£")) currency = "GBP";
   else if (rawCurr) currency = rawCurr;
 
-  return { price, currency };
+  return { price, currency, approx };
 }
 
 /**
@@ -102,6 +109,17 @@ export function parseBrickLinkMonthHeader(str: string | null | undefined): Date 
     }
   }
   return null;
+}
+
+/** BrickLink answers datacenter IPs with an AWS WAF "Human Verification" page. */
+export async function assertNotBlocked(res: Response, what: string): Promise<void> {
+  const type = res.headers?.get?.("content-type") || "";
+  if (res.status === 405 || res.status === 403 || res.status === 429 || (type.includes("text/html") && what !== "price guide")) {
+    const body = typeof res.clone === "function" ? await res.clone().text().catch(() => "") : "";
+    if (res.status !== 200 || /Human Verification|awsWaf|captcha/i.test(body)) {
+      throw new Error(`BrickLink blocked this server (${what}: human-verification wall, HTTP ${res.status})`);
+    }
+  }
 }
 
 export class BrickLinkDirectClient {
@@ -131,6 +149,7 @@ export class BrickLinkDirectClient {
       },
     });
 
+    await assertNotBlocked(res, "search");
     if (!res.ok) {
       throw new Error(`BrickLink search request failed with HTTP ${res.status}`);
     }
@@ -386,6 +405,7 @@ export class BrickLinkDirectClient {
       },
     });
 
+    await assertNotBlocked(res, "store listings");
     if (!res.ok) {
       throw new Error(`BrickLink catalogifs request failed with HTTP ${res.status}`);
     }
@@ -421,6 +441,8 @@ export class BrickLinkDirectClient {
         sellerFeedbackScore: parseStrictInteger(raw.n4SellerFeedbackScore),
         sellerCountryCode: String(raw.strSellerCountryCode || "").trim().toUpperCase(),
         description: String(raw.strDesc || "").trim(),
+        invPrice: invPrice && !invPrice.approx ? invPrice.price : null,
+        invCurrency: invPrice && !invPrice.approx ? invPrice.currency : null,
       });
     }
 

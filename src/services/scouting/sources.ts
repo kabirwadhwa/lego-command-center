@@ -1,14 +1,24 @@
 /**
- * Where scouting finds offers.
+ * Where scouting finds offers — and how each one is proven before it is shown.
  *
- *  - BrickLink stores: live "for sale" listings per store (price, qty, seller
- *    country) plus the 6-month sold average used as a reference price.
- *  - Web shops: Brave Search per market (BE/NL/DE/FR…), price read from the
- *    result. Marked as SNIPPET prices: they must be checked on the page.
+ *  BrickLink stores
+ *    Live "for sale" lots for the set. Only lots priced by the seller in EUR
+ *    are used (BrickLink's own "~EUR" conversions are not a price anyone set).
+ *    Each lot links to that exact lot in the seller's store.
+ *
+ *  Web shops
+ *    Brave Search finds candidate pages (one query per market). Nothing from
+ *    the search result is trusted: every candidate page is fetched live and
+ *    must prove, from its own structured product data, that it sells this set
+ *    in EUR at a stated price (see pageVerify.ts). Optionally an AI model
+ *    re-reads the page as a second check. Pages that block automated access,
+ *    no longer exist, or sell something else are not priced; they are listed
+ *    with the reason so nothing is hidden.
  */
 
 import { BrickLinkDirectClient } from "@/services/bricklink/bricklinkDirectClient";
-import { mentionsSet, parseEuroPrice } from "./evaluate";
+import { verifyPage, Verification } from "./pageVerify";
+import { aiEnabled, aiVerifyOffer } from "./aiVerify";
 
 export interface RawOffer {
   source: "BRICKLINK" | "WEB";
@@ -21,58 +31,109 @@ export interface RawOffer {
   currency: string;
   quantityAvailable: number | null;
   condition: "NEW" | "USED";
-  priceFrom: "LISTING" | "SNIPPET";
+  /** LISTING = BrickLink lot price set by the seller; PAGE = read from the live product page. */
+  priceFrom: "LISTING" | "PAGE";
   exactMatch: boolean;
+  availability: "IN_STOCK" | "OUT_OF_STOCK" | "PREORDER" | "UNKNOWN";
+  /** How the offer was proven, for display. */
+  evidence: string;
+  checkedAt: string;
+  aiStatus: "CONFIRMED" | "REJECTED" | "SKIPPED" | null;
 }
+
+export interface Unverified {
+  host: string;
+  url: string;
+  title: string;
+  status: Verification["status"];
+  reason: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* BrickLink                                                           */
+/* ------------------------------------------------------------------ */
 
 export interface BrickLinkScan {
   offers: RawOffer[];
   soldNewAvg: number | null;
   soldNewUnits: number;
   storesWithStock: number;
+  skippedNonEur: number;
   error: string | null;
 }
 
-/** Live BrickLink store listings for one set (new + used). */
 export async function scanBrickLink(
   setNumber: string,
   opts: { sellerCountries?: string[]; client?: BrickLinkDirectClient } = {}
 ): Promise<BrickLinkScan> {
   const client = opts.client ?? new BrickLinkDirectClient({ defaultCurrency: "EUR" });
+  const empty = (error: string): BrickLinkScan => ({
+    offers: [],
+    soldNewAvg: null,
+    soldNewUnits: 0,
+    storesWithStock: 0,
+    skippedNonEur: 0,
+    error,
+  });
   try {
-    const data = await client.getFullPriceGuideData(setNumber, "SET", "EUR");
-    if (!data) return { offers: [], soldNewAvg: null, soldNewUnits: 0, storesWithStock: 0, error: "Not found on BrickLink" };
+    const item = await client.resolveItem(setNumber, "SET");
+    if (!item) return empty("Set not found on BrickLink");
+    const [listings, guide] = await Promise.all([
+      client.fetchActiveListings(item.idItem, "N", 100),
+      client.fetchPriceGuideTab(item.idItem, item, "EUR").catch(() => null),
+    ]);
     const allowed = opts.sellerCountries?.map((c) => c.toUpperCase()).filter(Boolean) ?? [];
-    const offers: RawOffer[] = data.activeListings
-      .filter((l) => allowed.length === 0 || allowed.includes(l.sellerCountryCode))
-      .map((l) => ({
-        source: "BRICKLINK" as const,
+    const checkedAt = new Date().toISOString();
+    let skippedNonEur = 0;
+    const offers: RawOffer[] = [];
+    for (const l of listings) {
+      if (allowed.length && !allowed.includes(l.sellerCountryCode)) continue;
+      if (l.invCurrency !== "EUR" || !l.invPrice || l.invPrice <= 0) {
+        skippedNonEur++;
+        continue;
+      }
+      const sealed = l.codeComplete === "S";
+      offers.push({
+        source: "BRICKLINK",
         seller: l.storeName || l.sellerUsername,
         host: "bricklink.com",
         country: l.sellerCountryCode || null,
-        url: l.sellerUsername ? `https://store.bricklink.com/${encodeURIComponent(l.sellerUsername)}` : null,
-        title: `${data.item.itemName}${l.description ? ` — ${l.description}` : ""}`,
-        askPrice: l.unitPrice,
-        currency: l.currency,
+        // Opens this exact lot in the seller's store.
+        url: l.sellerUsername
+          ? `https://store.bricklink.com/${encodeURIComponent(l.sellerUsername)}?itemID=${l.idInv}`
+          : `https://www.bricklink.com/v2/catalog/catalogitem.page?S=${encodeURIComponent(item.itemNo)}#T=S`,
+        title: `${item.itemName}${sealed ? " · sealed" : " · new (not stated sealed)"}${l.description ? ` — ${l.description}` : ""}`,
+        askPrice: l.invPrice,
+        currency: "EUR",
         quantityAvailable: l.quantity,
-        condition: l.codeNew === "N" ? ("NEW" as const) : ("USED" as const),
-        priceFrom: "LISTING" as const,
+        condition: "NEW",
+        priceFrom: "LISTING",
         exactMatch: true,
-      }));
-    const sold = data.soldNewSummary;
+        availability: "IN_STOCK",
+        evidence: `BrickLink lot #${l.idInv}, seller's own EUR price${sealed ? ", marked sealed" : ""} — excl. shipping/VAT`,
+        checkedAt,
+        aiStatus: null,
+      });
+    }
+    const sold = guide?.soldNewSummary;
     return {
       offers,
-      soldNewAvg: sold.currencyCode === "EUR" ? sold.qtyAvgPrice ?? sold.avgPrice : null,
-      soldNewUnits: sold.unitQuantity ?? 0,
-      storesWithStock: new Set(data.activeListings.map((l) => l.sellerUsername)).size,
+      soldNewAvg: sold && sold.currencyCode === "EUR" ? sold.qtyAvgPrice ?? sold.avgPrice : null,
+      soldNewUnits: sold?.unitQuantity ?? 0,
+      storesWithStock: new Set(listings.map((l) => l.sellerUsername)).size,
+      skippedNonEur,
       error: null,
     };
   } catch (err) {
-    return { offers: [], soldNewAvg: null, soldNewUnits: 0, storesWithStock: 0, error: err instanceof Error ? err.message : String(err) };
+    return empty(err instanceof Error ? err.message : String(err));
   }
 }
 
-/** Sites that publish prices about sets but do not sell them. */
+/* ------------------------------------------------------------------ */
+/* Web                                                                 */
+/* ------------------------------------------------------------------ */
+
+/** Sites that publish prices about sets but do not sell them themselves. */
 const NOT_SHOPS = [
   "brickeconomy.com",
   "brickset.com",
@@ -86,18 +147,38 @@ const NOT_SHOPS = [
   "pinterest.",
   "tweakers.net",
   "pricespy",
+  "prisjakt",
   "idealo.",
   "kieskeurig.",
+  "beslist.",
+  "vergelijk.",
+  "guenstiger.",
+  "billiger.",
+  "geizhals.",
+  "brickmerge.",
+  "brick-tracker.",
+  "brickfact.",
   "brickwatch",
+  "brickranker",
+  "budgetspelen.",
+  "checkbricks.",
+  "brickcompare",
+  "pricerunner",
+  "lego.fandom",
   "brickworld.be", // our own shop
 ];
 
+/** URLs that are search or category listings, not a single product. */
+const LISTING_URL = /\/(q|l|search|zoeken|suche|recherche|category|categorie|kategorie|collections)\/|[?&](q|query|search|k)=/i;
+
 const MARKET_LANG: Record<string, string> = { BE: "nl", NL: "nl", DE: "de", FR: "fr", LU: "fr", AT: "de", ES: "es", IT: "it" };
-const BUY_WORD: Record<string, string> = { nl: "kopen", de: "kaufen", fr: "acheter", es: "comprar", it: "comprare", en: "buy" };
 
 export interface WebScan {
   offers: RawOffer[];
+  unverified: Unverified[];
   queries: number;
+  pagesChecked: number;
+  aiChecked: number;
   error: string | null;
 }
 
@@ -109,28 +190,59 @@ function hostOf(url: string): string | null {
   }
 }
 
-/** Shop offers on the open web, one Brave query per market. */
+function isListingUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return LISTING_URL.test(`${u.pathname}${u.search}`);
+  } catch {
+    return true;
+  }
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (i < items.length) {
+        const k = i++;
+        out[k] = await fn(items[k]);
+      }
+    })
+  );
+  return out;
+}
+
 export async function scanWeb(
   setNumber: string,
   name: string | null,
-  opts: { countries: string[]; hosts?: string[]; fetcher?: typeof fetch } = { countries: ["BE", "NL", "DE"] }
+  opts: {
+    countries: string[];
+    hosts?: string[];
+    ean?: string | null;
+    /** Plausible price band (from RRP / value) to reject accessories and placeholder prices. */
+    minPrice?: number | null;
+    maxPrice?: number | null;
+    maxPages?: number;
+    fetcher?: typeof fetch;
+  } = { countries: ["BE", "NL", "DE"] }
 ): Promise<WebScan> {
   const key = process.env.BRAVE_SEARCH_API_KEY?.trim();
-  if (!key) return { offers: [], queries: 0, error: "BRAVE_SEARCH_API_KEY not set" };
+  if (!key) return { offers: [], unverified: [], queries: 0, pagesChecked: 0, aiChecked: 0, error: "BRAVE_SEARCH_API_KEY not set" };
   const doFetch = opts.fetcher ?? fetch;
   const base = setNumber.replace(/-\d+$/, "");
   const allow = (opts.hosts ?? []).map((h) => h.trim().toLowerCase().replace(/^www\./, "")).filter(Boolean);
-  const offers: RawOffer[] = [];
-  const seen = new Set<string>();
+
+  // 1. Candidate pages from search (one query per market). Only leads.
+  const candidates = new Map<string, { url: string; host: string; title: string; country: string }>();
   let queries = 0;
   let lastError: string | null = null;
-
   for (const country of opts.countries.map((c) => c.toUpperCase())) {
     const lang = MARKET_LANG[country] ?? "en";
-    const q = `LEGO ${base}${name ? ` ${name}` : ""} ${BUY_WORD[lang] ?? "buy"}`;
+    const q = `LEGO ${base}${name ? ` ${name}` : ""}`;
     const url =
       `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=20` +
-      `&country=${country}&search_lang=${lang}&extra_snippets=true`;
+      `&country=${country}&search_lang=${lang}&result_filter=web`;
     queries++;
     try {
       const res = await doFetch(url, {
@@ -147,34 +259,80 @@ export async function scanWeb(
         const host = hostOf(link);
         if (!host || NOT_SHOPS.some((n) => host.includes(n))) continue;
         if (allow.length && !allow.some((a) => host === a || host.endsWith(`.${a}`))) continue;
-        const title: string = (r.title ?? "").replace(/<[^>]+>/g, "");
-        const text = [title, r.description ?? "", ...(r.extra_snippets ?? [])].join(" ").replace(/<[^>]+>/g, "");
-        const exactMatch = mentionsSet(`${title} ${link}`, base);
-        if (!exactMatch && !mentionsSet(text, base)) continue;
-        const price = parseEuroPrice(text);
-        if (price === null) continue;
-        const dedupe = `${host}|${price}`;
-        if (seen.has(dedupe)) continue;
-        seen.add(dedupe);
-        const used = /\b(gebruikt|used|gebraucht|occasion|tweedehands)\b/i.test(text);
-        offers.push({
-          source: "WEB",
-          seller: host,
-          host,
-          country,
-          url: link,
-          title,
-          askPrice: price,
-          currency: "EUR",
-          quantityAvailable: null,
-          condition: used ? "USED" : "NEW",
-          priceFrom: "SNIPPET",
-          exactMatch,
-        });
+        if (isListingUrl(link)) continue;
+        const k = link.split("#")[0];
+        if (!candidates.has(k)) candidates.set(k, { url: link, host, title: String(r.title ?? "").replace(/<[^>]+>/g, ""), country });
       }
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
     }
   }
-  return { offers, queries, error: lastError };
+
+  // 2. Prove every candidate on its live page.
+  const list = [...candidates.values()].slice(0, opts.maxPages ?? 40);
+  const checks = await mapLimit(list, 6, async (c) => ({
+    c,
+    v: await verifyPage(c.url, base, { ean: opts.ean, minPrice: opts.minPrice, maxPrice: opts.maxPrice, fetcher: opts.fetcher }),
+  }));
+
+  const offers: RawOffer[] = [];
+  const unverified: Unverified[] = [];
+  const seenShopPrice = new Set<string>();
+  let aiChecked = 0;
+  for (const { c, v } of checks) {
+    const p = v.product;
+    if (v.status !== "VERIFIED" || !p || !p.price) {
+      unverified.push({ host: c.host, url: c.url, title: c.title, status: v.status, reason: v.reason });
+      continue;
+    }
+    if (p.condition === "USED") {
+      unverified.push({ host: c.host, url: c.url, title: c.title, status: "REJECTED", reason: "page says used" });
+      continue;
+    }
+    const dedupe = `${c.host}|${p.price}`;
+    if (seenShopPrice.has(dedupe)) continue;
+    seenShopPrice.add(dedupe);
+
+    let aiStatus: RawOffer["aiStatus"] = null;
+    let evidence = `Live page, ${v.reason} (matched on ${v.matchedOn})`;
+    if (aiEnabled() && p.availability !== "OUT_OF_STOCK" && v.pageText) {
+      aiChecked++;
+      const ai = await aiVerifyOffer({
+        setNumber: base,
+        setName: name,
+        url: v.finalUrl ?? c.url,
+        pageTitle: v.pageTitle,
+        pageText: v.pageText,
+        claimedPrice: p.price,
+        claimedAvailability: p.availability,
+      });
+      aiStatus = ai.status;
+      if (ai.status === "REJECTED") {
+        unverified.push({ host: c.host, url: c.url, title: c.title, status: "REJECTED", reason: ai.reason });
+        continue;
+      }
+      evidence += ` · ${ai.reason}`;
+    }
+
+    offers.push({
+      source: "WEB",
+      seller: c.host,
+      host: c.host,
+      country: c.country,
+      url: v.finalUrl ?? c.url,
+      title: p.name ?? v.pageTitle ?? c.title,
+      askPrice: p.price,
+      currency: "EUR",
+      quantityAvailable: null,
+      condition: "NEW",
+      priceFrom: "PAGE",
+      exactMatch: true,
+      availability: p.availability,
+      evidence,
+      checkedAt: v.checkedAt,
+      aiStatus,
+    });
+  }
+
+  return { offers, unverified, queries, pagesChecked: list.length, aiChecked, error: lastError };
 }

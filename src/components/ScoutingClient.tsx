@@ -11,6 +11,8 @@ import {
   deleteRuleAction,
   runRuleNowAction,
   createDemoRuleAction,
+  recheckOfferAction,
+  type RecheckResult,
   type ScoutActionResult,
   type RuleInput,
 } from "@/app/actions/scoutingActions";
@@ -91,6 +93,15 @@ const input =
 /* ------------------------------------------------------------------ */
 /* Root                                                                */
 /* ------------------------------------------------------------------ */
+
+const AVAIL_LABEL: Record<string, string> = { IN_STOCK: "In stock", PREORDER: "Pre-order", OUT_OF_STOCK: "Sold out", UNKNOWN: "Not stated" };
+const AVAIL_CLASS: Record<string, string> = {
+  IN_STOCK: "text-emerald-400",
+  PREORDER: "text-sky-300",
+  OUT_OF_STOCK: "text-slate-500",
+  UNKNOWN: "text-amber-300",
+};
+const UNVERIFIED_LABEL: Record<string, string> = { BLOCKED: "Blocked", REJECTED: "Rejected", NO_DATA: "No data" };
 
 type Tab = "search" | "watch" | "auto";
 
@@ -299,6 +310,12 @@ function ResultView({
 }) {
   const f = r.facts;
   const offers = onlyGood ? r.offers.filter((o) => o.evaluation.verdict !== "PASS") : r.offers;
+  const [rechecks, setRechecks] = useState<Record<string, RecheckResult | "…">>({});
+  const recheck = async (url: string) => {
+    setRechecks((m) => ({ ...m, [url]: "…" }));
+    const v = await recheckOfferAction(url, r.setNumber);
+    setRechecks((m) => ({ ...m, [url]: v }));
+  };
   const buys = r.offers.filter((o) => o.evaluation.verdict === "BUY");
   const best = buys[0] ?? null;
 
@@ -350,6 +367,12 @@ function ResultView({
           </p>
           {r.brickLink.error && <p className="text-amber-300">BrickLink: {r.brickLink.error}</p>}
           {r.web.error && <p className="text-amber-300">Web: {r.web.error}</p>}
+          {r.brickLink.skippedNonEur > 0 && (
+            <p className="text-slate-500">{r.brickLink.skippedNonEur} BrickLink lots skipped: priced in another currency</p>
+          )}
+          <p className="text-slate-500">
+            {r.web.pagesChecked} shop pages checked live{r.web.aiEnabled ? `, ${r.web.aiChecked} re-checked by AI` : " (AI check off)"}
+          </p>
         </div>
       </section>
 
@@ -373,7 +396,7 @@ function ResultView({
           <table className="w-full min-w-[1200px] text-left text-xs">
             <thead className="bg-slate-950/60 text-[11px] uppercase tracking-wide text-slate-500">
               <tr>
-                {["Verdict", "Source", "Seller", "Ctry", "Cond.", "Asking", "Qty avail.", "vs ref", "Profit/unit", "Max buy", "Buy qty", "Budget", "Conf.", "Why", ""].map((h) => (
+                {["Verdict", "Source", "Seller", "Ctry", "Stock", "Price", "Proof", "Qty avail.", "vs ref", "Profit/unit", "Max buy", "Buy qty", "Budget", "Conf.", "Why", ""].map((h) => (
                   <th key={h} className="whitespace-nowrap px-3 py-2 font-semibold">{h}</th>
                 ))}
               </tr>
@@ -393,10 +416,28 @@ function ResultView({
                       )}
                     </td>
                     <td className="px-3 py-2 text-slate-400">{o.country ?? DASH}</td>
-                    <td className="px-3 py-2 text-slate-400">{o.condition === "NEW" ? "New" : "Used"}</td>
-                    <td className="whitespace-nowrap px-3 py-2 font-semibold text-white">
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <span className={AVAIL_CLASS[o.availability] ?? "text-slate-400"}>{AVAIL_LABEL[o.availability] ?? o.availability}</span>
+                    </td>
+                    <td className={`whitespace-nowrap px-3 py-2 font-semibold ${o.availability === "OUT_OF_STOCK" ? "text-slate-500 line-through" : "text-white"}`}>
                       {eur(o.askPrice)}
-                      {o.priceFrom === "SNIPPET" && <span className="ml-1 text-[10px] text-slate-500" title="Read from search result">*</span>}
+                      {o.url && rechecks[o.url] && (
+                        <span className="block text-[10px] font-normal text-sky-300">
+                          {rechecks[o.url] === "…"
+                            ? "re-checking…"
+                            : (() => {
+                                const c = rechecks[o.url!] as RecheckResult;
+                                return c.status === "VERIFIED"
+                                  ? `now ${eur(c.price)} · ${AVAIL_LABEL[c.availability ?? "UNKNOWN"] ?? c.availability}`
+                                  : `now: ${c.reason}`;
+                              })()}
+                        </span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-[11px]" title={o.evidence}>
+                      <span className="text-emerald-400">✓ {o.priceFrom === "LISTING" ? "BrickLink lot" : "live page"}</span>
+                      {o.aiStatus === "CONFIRMED" && <span className="ml-1 text-sky-300">· AI ✓</span>}
+                      <span className="ml-1 text-slate-500">{new Date(o.checkedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</span>
                     </td>
                     <td className="px-3 py-2 text-slate-400">{o.quantityAvailable ?? DASH}</td>
                     <td className={`whitespace-nowrap px-3 py-2 ${(e.discountPct ?? 0) > 0 ? "text-emerald-400" : "text-red-400"}`}>{pct(e.discountPct)}</td>
@@ -407,6 +448,11 @@ function ResultView({
                     <td className={`px-3 py-2 ${CONF_CLASS[e.confidence]}`}>{e.confidence}</td>
                     <td className="max-w-[280px] truncate px-3 py-2 text-slate-500" title={e.reasons.join(" · ")}>{e.reasons.join(" · ")}</td>
                     <td className="whitespace-nowrap px-3 py-2">
+                      {o.source === "WEB" && o.url && (
+                        <button onClick={() => recheck(o.url!)} className="mr-1 rounded bg-slate-800 px-2 py-1 text-[11px] hover:bg-slate-700" title="Read the page again now">
+                          Re-check
+                        </button>
+                      )}
                       {saved[o.fingerprint] ? (
                         <span className="text-emerald-300">Saved ✓</span>
                       ) : canEdit ? (
@@ -421,7 +467,7 @@ function ResultView({
               })}
               {offers.length === 0 && (
                 <tr>
-                  <td colSpan={15} className="px-3 py-6 text-center text-slate-500">No offers found with these settings.</td>
+                  <td colSpan={16} className="px-3 py-6 text-center text-slate-500">No verified offers found with these settings.</td>
                 </tr>
               )}
             </tbody>
@@ -429,10 +475,29 @@ function ResultView({
         </div>
         <p className="border-t border-slate-800 px-5 py-3 text-[11px] text-slate-500">
           Max buy = reference − {r.settings.sellChannel} fees − {r.settings.targetMarginPct}% target margin − inbound shipping. Buy qty covers 3 months of our
-          sales minus stock and inbound (1 test unit when we have no sales history). * = price read from a search result, check it on the page. A
-          verdict is advice only — nothing is bought automatically.
+          sales minus stock and inbound (1 test unit when we have no sales history). Every price shown was proven just now: a BrickLink lot price
+          set by the seller in EUR, or the shop&apos;s own product data read from the live page (set number / EAN, EUR price, stock)
+          {r.web.aiEnabled ? ", then re-read by the AI check" : ""}. BrickLink prices exclude shipping and VAT. A verdict is advice only — nothing is
+          bought automatically.
         </p>
       </section>
+
+      {r.web.unverified.length > 0 && (
+        <details className="rounded-xl border border-slate-800 bg-slate-900/40">
+          <summary className="cursor-pointer px-5 py-3 text-xs text-slate-400">
+            {r.web.unverified.length} search results not shown — they could not be proven ({r.web.pagesChecked} pages checked)
+          </summary>
+          <ul className="divide-y divide-slate-800 border-t border-slate-800 text-xs">
+            {r.web.unverified.map((u) => (
+              <li key={u.url} className="flex gap-3 px-5 py-2">
+                <span className={`w-20 shrink-0 ${u.status === "BLOCKED" ? "text-amber-300" : "text-slate-500"}`}>{UNVERIFIED_LABEL[u.status] ?? u.status}</span>
+                <a href={u.url} target="_blank" rel="noreferrer" className="w-56 shrink-0 truncate text-slate-300 hover:text-sky-300 hover:underline">{u.host}</a>
+                <span className="text-slate-500">{u.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

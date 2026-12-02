@@ -1,3 +1,4 @@
+import { judgePage } from "@/services/scouting/pageVerify";
 import {
   parseEuroPrice,
   mentionsSet,
@@ -42,10 +43,11 @@ describe("evaluation", () => {
   });
   it("MAYBE when profitable but below target margin; PASS when not", () => {
     const ref = pickReference({ brickEconomyNew: 100, brickLinkSoldNew: null, ourAvgSale: null });
-    const o = { currency: "EUR", priceFrom: "SNIPPET" as const, exactMatch: false, quantityAvailable: null };
+    const o = { currency: "EUR", priceFrom: "PAGE" as const, exactMatch: true, quantityAvailable: null };
     expect(evaluateOffer({ ...o, askPrice: 90 }, ref, ctx).verdict).toBe("MAYBE");
     expect(evaluateOffer({ ...o, askPrice: 99 }, ref, ctx).verdict).toBe("PASS");
-    expect(evaluateOffer({ ...o, askPrice: 50 }, ref, ctx).confidence).toBe("LOW");
+    // a sold-out offer is never a buy, however cheap
+    expect(evaluateOffer({ ...o, askPrice: 50, availability: "OUT_OF_STOCK" }, ref, ctx).verdict).toBe("PASS");
   });
   it("never compares non-EUR prices", () => {
     const ref = pickReference({ brickEconomyNew: 100, brickLinkSoldNew: null, ourAvgSale: null });
@@ -58,36 +60,72 @@ describe("evaluation", () => {
   });
 });
 
-describe("web scan (Brave, mocked)", () => {
+describe("web scan: every price proven on the live page (mocked network)", () => {
   const env = process.env.BRAVE_SEARCH_API_KEY;
   afterAll(() => {
     if (env === undefined) delete process.env.BRAVE_SEARCH_API_KEY;
     else process.env.BRAVE_SEARCH_API_KEY = env;
   });
-  it("keeps shop results with the set number and a price, drops price sites", async () => {
+
+  const ld = (o: object) => `<html><head><title>t</title><script type="application/ld+json">${JSON.stringify(o)}</script></head><body>x</body></html>`;
+  const pages: Record<string, { status: number; body: string }> = {
+    // real shop page, set confirmed by name, in stock
+    "https://www.dreamland.be/lego-icons-de-endurance-10335": {
+      status: 200,
+      body: ld({ "@context": "https://schema.org", "@graph": [{ "@type": "Product", name: "LEGO Icons De Endurance - 10335", sku: "5702017583", offers: { "@type": "Offer", price: "269.99", priceCurrency: "EUR", availability: "https://schema.org/InStock" } }] }),
+    },
+    // shop that blocks servers
+    "https://www.bol.com/nl/p/lego-10335/123": { status: 403, body: "denied" },
+    // page whose structured data is ANOTHER set (search engine was wrong)
+    "https://shop.example/the-endurance-lego-10335": {
+      status: 200,
+      body: ld({ "@type": "Product", name: "Sagrada Família LEGO 21065-1", offers: { price: "799.99", priceCurrency: "EUR", availability: "InStock" } }),
+    },
+    // product removed
+    "https://gone.example/10335": { status: 404, body: "" },
+    // placeholder price 0
+    "https://zero.example/lego-10335": { status: 200, body: ld({ "@type": "Product", name: "LEGO 10335 Endurance", offers: { price: 0, priceCurrency: "EUR" } }) },
+    // sold out: kept, but marked
+    "https://sold.example/lego-10335": {
+      status: 200,
+      body: ld({ "@type": "Product", name: "LEGO 10335 Endurance", offers: { price: "279.99", priceCurrency: "EUR", availability: "http://schema.org/OutOfStock" } }),
+    },
+  };
+
+  it("shows only prices read from the page itself; everything else is listed with a reason", async () => {
     process.env.BRAVE_SEARCH_API_KEY = "k";
-    const calls: string[] = [];
     const fetcher = (async (url: string) => {
-      calls.push(url);
-      return new Response(
-        JSON.stringify({
-          web: {
-            results: [
-              { url: "https://www.bol.com/nl/p/lego-10294/123", title: "LEGO Icons 10294 Titanic", description: "Nu voor € 599,99" },
-              { url: "https://www.brickeconomy.com/set/10294-1", title: "10294 Titanic value", description: "€ 700,00" },
-              { url: "https://shop.example/other", title: "LEGO 42115", description: "€ 300,00" },
-              { url: "https://www.dreamland.be/lego-titanic", title: "LEGO Titanic", description: "Set 10294 — 629,99 €", extra_snippets: ["gratis levering"] },
-            ],
-          },
-        }),
-        { status: 200 }
-      );
+      if (url.startsWith("https://api.search.brave.com")) {
+        return new Response(
+          JSON.stringify({
+            web: {
+              results: [
+                ...Object.keys(pages).map((u) => ({ url: u, title: "LEGO 10335", description: "€ 1,00" })),
+                { url: "https://www.marktplaats.nl/q/lego+10335/", title: "lego 10335", description: "€ 1" },
+                { url: "https://www.brickeconomy.com/set/10335-1", title: "10335 value", description: "€ 300" },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      const p = pages[url];
+      return new Response(p?.body ?? "", { status: p?.status ?? 404 });
     }) as unknown as typeof fetch;
-    const r = await scanWeb("10294", "Titanic", { countries: ["BE"], fetcher });
-    expect(calls[0]).toContain("country=BE");
-    expect(r.offers.map((o) => [o.host, o.askPrice, o.exactMatch])).toEqual([
-      ["bol.com", 599.99, true],
-      ["dreamland.be", 629.99, false],
+
+    const r = await scanWeb("10335", "The Endurance", { countries: ["BE"], fetcher, minPrice: 80, maxPrice: 900 });
+    expect(r.offers.map((o) => [o.host, o.askPrice, o.availability, o.priceFrom])).toEqual([
+      ["dreamland.be", 269.99, "IN_STOCK", "PAGE"],
+      ["sold.example", 279.99, "OUT_OF_STOCK", "PAGE"],
     ]);
+    const why = Object.fromEntries(r.unverified.map((u) => [u.host, u.status]));
+    expect(why).toEqual({ "bol.com": "BLOCKED", "shop.example": "REJECTED", "gone.example": "REJECTED", "zero.example": "REJECTED" });
+    expect(r.pagesChecked).toBe(6); // the search listing and the price site were never treated as shops
+  });
+
+  it("EAN mismatch rejects a page even when the name looks right", () => {
+    const html = ld({ "@type": "Product", name: "LEGO 10335", gtin13: "5702017999999", offers: { price: "250", priceCurrency: "EUR" } });
+    expect(judgePage(html, "10335", { ean: "5702017583808" }).status).toBe("REJECTED");
+    expect(judgePage(html.replace("5702017999999", "5702017583808"), "10335", { ean: "5702017583808" }).status).toBe("VERIFIED");
   });
 });

@@ -1,12 +1,12 @@
--- Radar (auto-scouting)
-ALTER TABLE "ScoutItem" ADD COLUMN "lastSeenAt" TIMESTAMP(3),
-  ADD COLUMN "lastSeenPrice" DECIMAL(12,2),
-  ADD COLUMN "alertedAt" TIMESTAMP(3),
-  ADD COLUMN "alertedPrice" DECIMAL(12,2),
-  ADD COLUMN "gone" BOOLEAN NOT NULL DEFAULT false,
-  ADD COLUMN "goneAt" TIMESTAMP(3);
+-- Radar (auto-scouting). Idempotent: an earlier copy ran on production as 20261202150000_scout_radar.
+ALTER TABLE "ScoutItem" ADD COLUMN IF NOT EXISTS "lastSeenAt" TIMESTAMP(3),
+  ADD COLUMN IF NOT EXISTS "lastSeenPrice" DECIMAL(12,2),
+  ADD COLUMN IF NOT EXISTS "alertedAt" TIMESTAMP(3),
+  ADD COLUMN IF NOT EXISTS "alertedPrice" DECIMAL(12,2),
+  ADD COLUMN IF NOT EXISTS "gone" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS "goneAt" TIMESTAMP(3);
 
-CREATE TABLE "RadarSet" (
+CREATE TABLE IF NOT EXISTS "RadarSet" (
   "setNumber" TEXT NOT NULL,
   "name" TEXT,
   "theme" TEXT,
@@ -36,9 +36,9 @@ CREATE TABLE "RadarSet" (
   "updatedAt" TIMESTAMP(3) NOT NULL,
   CONSTRAINT "RadarSet_pkey" PRIMARY KEY ("setNumber")
 );
-CREATE INDEX "RadarSet_tier_nextScanAt_idx" ON "RadarSet"("tier", "nextScanAt");
+CREATE INDEX IF NOT EXISTS "RadarSet_tier_nextScanAt_idx" ON "RadarSet"("tier", "nextScanAt");
 
-CREATE TABLE "RadarSettings" (
+CREATE TABLE IF NOT EXISTS "RadarSettings" (
   "id" TEXT NOT NULL DEFAULT 'default',
   "enabled" BOOLEAN NOT NULL DEFAULT false,
   "countries" TEXT NOT NULL DEFAULT 'BE,NL,DE',
@@ -69,7 +69,7 @@ CREATE TABLE "RadarSettings" (
   CONSTRAINT "RadarSettings_pkey" PRIMARY KEY ("id")
 );
 
-CREATE TABLE "RadarUsage" (
+CREATE TABLE IF NOT EXISTS "RadarUsage" (
   "day" TEXT NOT NULL,
   "braveQueries" INTEGER NOT NULL DEFAULT 0,
   "unlockerLoads" INTEGER NOT NULL DEFAULT 0,
@@ -79,7 +79,7 @@ CREATE TABLE "RadarUsage" (
   CONSTRAINT "RadarUsage_pkey" PRIMARY KEY ("day")
 );
 
-CREATE TABLE "RadarRun" (
+CREATE TABLE IF NOT EXISTS "RadarRun" (
   "id" TEXT NOT NULL,
   "trigger" TEXT NOT NULL,
   "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -96,4 +96,4 @@ CREATE TABLE "RadarRun" (
   "error" TEXT,
   CONSTRAINT "RadarRun_pkey" PRIMARY KEY ("id")
 );
-CREATE INDEX "RadarRun_startedAt_idx" ON "RadarRun"("startedAt");
+CREATE INDEX IF NOT EXISTS "RadarRun_startedAt_idx" ON "RadarRun"("startedAt");

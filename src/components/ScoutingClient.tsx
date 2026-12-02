@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import RadarPanel, { RadarState } from "@/components/RadarPanel";
 import { useRouter } from "next/navigation";
 import {
   scoutAction,
@@ -49,6 +50,9 @@ export interface WatchItem {
   notes: string | null;
   decidedBy: string | null;
   observedAt: string;
+  lastSeenAt: string | null;
+  gone: boolean;
+  alertedAt: string | null;
 }
 
 export interface RuleRow extends Omit<RuleInput, "maxUnitPrice"> {
@@ -103,15 +107,16 @@ const AVAIL_CLASS: Record<string, string> = {
 };
 const UNVERIFIED_LABEL: Record<string, string> = { BLOCKED: "Blocked", REJECTED: "Rejected", NO_DATA: "No data" };
 
-type Tab = "search" | "watch" | "auto";
+type Tab = "search" | "watch" | "radar" | "auto";
 
-export default function ScoutingClient(props: { items: WatchItem[]; rules: RuleRow[]; canEdit: boolean; isAdmin: boolean }) {
+export default function ScoutingClient(props: { items: WatchItem[]; rules: RuleRow[]; radar: RadarState; canEdit: boolean; isAdmin: boolean }) {
   const [tab, setTab] = useState<Tab>("search");
   const review = props.items.filter((i) => i.status === "TO_REVIEW").length;
   const tabs: Array<[Tab, string]> = [
     ["search", "Search opportunities"],
     ["watch", `Watchlist & review (${props.items.length}${review ? ` · ${review} to review` : ""})`],
-    ["auto", "Automation (demo)"],
+    ["radar", `Radar — auto-scout${props.radar.settings.enabled ? " (on)" : " (off)"}`],
+    ["auto", "Custom rules"],
   ];
   return (
     <div className="space-y-5">
@@ -128,6 +133,7 @@ export default function ScoutingClient(props: { items: WatchItem[]; rules: RuleR
       </div>
       {tab === "search" && <SearchTab canEdit={props.canEdit} />}
       {tab === "watch" && <WatchTab items={props.items} canEdit={props.canEdit} />}
+      {tab === "radar" && <RadarPanel state={props.radar} canEdit={props.canEdit} />}
       {tab === "auto" && <AutoTab rules={props.rules} canEdit={props.canEdit} isAdmin={props.isAdmin} />}
     </div>
   );
@@ -549,7 +555,7 @@ function WatchTab({ items, canEdit }: { items: WatchItem[]; canEdit: boolean }) 
           </thead>
           <tbody className="divide-y divide-slate-800/70">
             {rows.map((i) => (
-              <tr key={i.id} className="hover:bg-slate-800/30" title={i.reasons ?? ""}>
+              <tr key={i.id} className={`hover:bg-slate-800/30 ${i.gone ? "opacity-50" : ""}`} title={[i.reasons, i.notes].filter(Boolean).join("\n")}>
                 <td className="px-3 py-1">
                   {i.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -564,7 +570,10 @@ function WatchTab({ items, canEdit }: { items: WatchItem[]; canEdit: boolean }) 
                   {i.url ? <a href={i.url} target="_blank" rel="noreferrer" className="hover:underline">{i.seller}</a> : i.seller}
                   {i.country ? <span className="text-slate-500"> · {i.country}</span> : null}
                 </td>
-                <td className="whitespace-nowrap px-3 py-2 font-semibold text-white">{eur(i.askPrice)}</td>
+                <td className={`whitespace-nowrap px-3 py-2 font-semibold ${i.gone ? "text-slate-500 line-through" : "text-white"}`}>
+                  {eur(i.askPrice)}
+                  {i.gone ? <span className="ml-1 rounded bg-slate-700 px-1 text-[9px] font-semibold text-slate-300 no-underline">GONE</span> : null}
+                </td>
                 <td className="whitespace-nowrap px-3 py-2 text-slate-400" title={i.referenceBasis ?? ""}>{eur(i.referencePrice)}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-emerald-400">{pct(i.discountPct)}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-slate-200">{eur(i.expectedProfit)}</td>
@@ -572,7 +581,9 @@ function WatchTab({ items, canEdit }: { items: WatchItem[]; canEdit: boolean }) 
                 <td className="whitespace-nowrap px-3 py-2 text-slate-400">{eur(i.maxBudget)}</td>
                 <td className={`px-3 py-2 ${CONF_CLASS[i.confidence]}`}>{i.confidence}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-slate-500">
-                  {i.observedAt.slice(0, 16).replace("T", " ")} {i.origin === "AUTO" ? "· auto" : ""}
+                  {i.observedAt.slice(0, 16).replace("T", " ")} {i.origin === "AUTO" ? "· radar" : ""}
+                  {i.lastSeenAt ? <span className="block text-[10px]">seen {i.lastSeenAt.slice(0, 16).replace("T", " ")}</span> : null}
+                  {i.origin === "AUTO" && !i.gone ? <span className="block text-[10px]">{i.alertedAt ? "alerted" : "in next digest"}</span> : null}
                 </td>
                 <td className="px-3 py-2 text-slate-300">
                   {STATUS_LABEL[i.status]}
@@ -598,7 +609,7 @@ function WatchTab({ items, canEdit }: { items: WatchItem[]; canEdit: boolean }) 
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={14} className="px-3 py-6 text-center text-slate-500">Nothing here yet — save offers from Search, or let a rule find them.</td>
+                <td colSpan={14} className="px-3 py-6 text-center text-slate-500">Nothing here yet — save offers from Search, or switch on the Radar.</td>
               </tr>
             )}
           </tbody>

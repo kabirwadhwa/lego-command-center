@@ -2,19 +2,109 @@ import prisma from "@/lib/prisma";
 import { checkRole } from "@/lib/auth";
 import { UserRole } from "@prisma/client";
 import ScoutingClient, { WatchItem, RuleRow } from "@/components/ScoutingClient";
+import type { RadarState } from "@/components/RadarPanel";
+import { getSettings, getUsage } from "@/services/scouting/radar/radarService";
+import { channelsConfigured } from "@/services/scouting/radar/alerts";
+import { unlockerEnabled } from "@/services/scouting/pageVerify";
 
 export const dynamic = "force-dynamic";
 
 export default async function ScoutingPage() {
   const user = await checkRole([UserRole.VIEWER, UserRole.FAMILY_SELLER, UserRole.ADMIN]);
 
-  const [items, rules] = await Promise.all([
+  const [items, rules, settings, usage, radarSets, radarRuns, openOffers] = await Promise.all([
     prisma.scoutItem.findMany({ orderBy: [{ updatedAt: "desc" }], take: 500 }),
     prisma.scoutRule.findMany({
       orderBy: { createdAt: "asc" },
       include: { runs: { orderBy: { startedAt: "desc" }, take: 5 } },
     }),
+    getSettings(),
+    getUsage(),
+    prisma.radarSet.findMany({ orderBy: [{ pinned: "desc" }, { score: "desc" }], take: 3000 }),
+    prisma.radarRun.findMany({ orderBy: { startedAt: "desc" }, take: 20 }),
+    prisma.scoutItem.count({ where: { origin: "AUTO", gone: false, status: { in: ["WATCHLIST", "TO_REVIEW"] } } }),
   ]);
+
+  const iso = (d: Date | null) => d?.toISOString() ?? null;
+  const radar: RadarState = {
+    settings: {
+      enabled: settings.enabled,
+      countries: settings.countries,
+      sellerCountries: settings.sellerCountries,
+      includeThemes: settings.includeThemes ?? "",
+      excludeThemes: settings.excludeThemes ?? "",
+      minDiscountPct: settings.minDiscountPct,
+      minProfit: settings.minProfit,
+      maxUnitPrice: settings.maxUnitPrice,
+      maxBudget: settings.maxBudget,
+      minConfidence: settings.minConfidence,
+      targetMarginPct: settings.targetMarginPct,
+      sellChannel: settings.sellChannel,
+      hotSize: settings.hotSize,
+      warmSize: settings.warmSize,
+      hotHours: settings.hotHours,
+      warmHours: settings.warmHours,
+      coldHours: settings.coldHours,
+      setsPerTick: settings.setsPerTick,
+      dailyBraveCap: settings.dailyBraveCap,
+      dailyUnlockerCap: settings.dailyUnlockerCap,
+      dailyFactsCap: settings.dailyFactsCap,
+      digestHour: settings.digestHour,
+      lastRebuildAt: iso(settings.lastRebuildAt),
+      lastDigestAt: iso(settings.lastDigestAt),
+    },
+    usage: {
+      braveQueries: usage.braveQueries,
+      unlockerLoads: usage.unlockerLoads,
+      factsCalls: usage.factsCalls,
+      setsScanned: usage.setsScanned,
+      alerts: usage.alerts,
+    },
+    sets: radarSets.map((r) => ({
+      setNumber: r.setNumber,
+      name: r.name,
+      theme: r.theme,
+      imageUrl: r.imageUrl,
+      sources: r.sources,
+      pinned: r.pinned,
+      excluded: r.excluded,
+      status: r.status,
+      retirementDate: r.retirementDate,
+      rrp: r.rrp,
+      valueNew: r.valueNew,
+      sold90d: r.sold90d,
+      stock: r.stock,
+      score: r.score,
+      scoreNotes: r.scoreNotes,
+      tier: r.tier,
+      lastScanAt: iso(r.lastScanAt),
+      nextScanAt: iso(r.nextScanAt),
+      lastScanSummary: r.lastScanSummary,
+      bestPrice: r.bestPrice,
+      bestDiscountPct: r.bestDiscountPct,
+      bestSeller: r.bestSeller,
+      bestUrl: r.bestUrl,
+    })),
+    runs: radarRuns.map((r) => ({
+      id: r.id,
+      trigger: r.trigger,
+      startedAt: r.startedAt.toISOString(),
+      finishedAt: iso(r.finishedAt),
+      status: r.status,
+      setsScanned: r.setsScanned,
+      braveQueries: r.braveQueries,
+      unlockerLoads: r.unlockerLoads,
+      offersSeen: r.offersSeen,
+      newOrDropped: r.newOrDropped,
+      goneMarked: r.goneMarked,
+      alertsSent: r.alertsSent,
+      note: r.note,
+      error: r.error,
+    })),
+    channels: channelsConfigured(),
+    unlocker: unlockerEnabled(),
+    openOffers,
+  };
 
   const watch: WatchItem[] = items.map((i) => ({
     id: i.id,
@@ -43,6 +133,9 @@ export default async function ScoutingPage() {
     notes: i.notes,
     decidedBy: i.decidedBy,
     observedAt: i.observedAt.toISOString(),
+    lastSeenAt: i.lastSeenAt?.toISOString() ?? null,
+    gone: i.gone,
+    alertedAt: i.alertedAt?.toISOString() ?? null,
   }));
 
   const ruleRows: RuleRow[] = rules.map((r) => ({
@@ -86,7 +179,7 @@ export default async function ScoutingPage() {
           automatically: offers go Watchlist → To review → Approved / Rejected.
         </p>
       </div>
-      <ScoutingClient items={watch} rules={ruleRows} canEdit={user.role !== UserRole.VIEWER} isAdmin={user.role === UserRole.ADMIN} />
+      <ScoutingClient items={watch} rules={ruleRows} radar={radar} canEdit={user.role !== UserRole.VIEWER} isAdmin={user.role === UserRole.ADMIN} />
     </main>
   );
 }

@@ -33,6 +33,10 @@ export interface ScoutOptions extends Partial<EvaluationSettings> {
   includeBrickLink?: boolean;
   includeWeb?: boolean;
   condition?: "NEW" | "USED" | "ANY";
+  /** Cap on paid unblocker page loads for this scan (radar daily budget). */
+  unlockerMax?: number;
+  /** Freshness accepted for BrickEconomy facts (radar uses 7 days to save the 100/day quota). */
+  factsTtlMs?: number;
 }
 
 export interface ScoredOffer extends RawOffer {
@@ -95,7 +99,7 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
     targetMarginPct: opts.targetMarginPct ?? DEFAULT_SETTINGS.targetMarginPct,
     shippingPerUnit: opts.shippingPerUnit ?? DEFAULT_SETTINGS.shippingPerUnit,
   };
-  const facts = await lookupSet(input, { store: prismaFactsStore });
+  const facts = await lookupSet(input, { store: prismaFactsStore, ttlMs: opts.factsTtlMs });
   const setNumber = (facts.setNumber || input).replace(/-\d+$/, "");
 
   // Plausible price band for this set: keeps accessories, parts and placeholder prices out.
@@ -113,6 +117,7 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
           ean: facts.ean ?? null,
           minPrice: anchor > 0 ? Math.round(anchor * 0.35) : null,
           maxPrice: anchor > 0 ? Math.round(anchor * 3) : null,
+          unlockerMax: opts.unlockerMax,
         }),
   ]);
 

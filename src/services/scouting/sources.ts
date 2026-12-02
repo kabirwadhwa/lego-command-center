@@ -238,6 +238,8 @@ export async function scanWeb(
     maxPrice?: number | null;
     maxPages?: number;
     fetcher?: typeof fetch;
+    /** Extra cap on paid unblocker loads (radar daily budget). */
+    unlockerMax?: number;
   } = { countries: ["BE", "NL", "DE"] }
 ): Promise<WebScan> {
   const key = process.env.BRAVE_SEARCH_API_KEY?.trim();
@@ -292,7 +294,7 @@ export async function scanWeb(
 
   // 2. Prove every candidate on its live page.
   const list = [...candidates.values()].slice(0, opts.maxPages ?? 40);
-  const budget = { remaining: unlockerCap() };
+  const budget = { remaining: Math.min(unlockerCap(), opts.unlockerMax ?? Infinity) };
   const checks = await mapLimit(list, 6, async (c) => ({
     c,
     v: await verifyPage(c.url, base, {

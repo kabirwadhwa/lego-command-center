@@ -1,5 +1,22 @@
 import { ObservationProvenance, PriceType } from "@prisma/client";
-import { CatawikiScrapedLot } from "@/services/scraper/catawikiScraper";
+
+/** Shape of a scraped auction lot (kept for the anti-simulation fixtures). */
+export interface CatawikiScrapedLot {
+  externalListingId: string;
+  title: string;
+  price: number;
+  priceType: PriceType;
+  currency: string;
+  shippingCost?: number;
+  condition: string;
+  seller?: string;
+  externalUrl?: string;
+  auctionEndAt?: Date;
+  capturedAt: Date;
+  provenance: ObservationProvenance;
+  provider?: string;
+  rawMetadataJson?: string;
+}
 
 /**
  * Isolated test fixture generator for unit testing ONLY.

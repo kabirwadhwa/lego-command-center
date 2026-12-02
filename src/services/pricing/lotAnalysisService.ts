@@ -22,7 +22,9 @@
  *    unknown is undefined, not 0.00x. It is reported as not applicable.
  */
 
-import { SetFacts, RrpBasis, SetStatus, ValueBasis } from "./setFacts/types";
+import { SetFacts, RrpBasis, SetStatus, ValueBasis, ItemType } from "./setFacts/types";
+
+export type ItemCondition = "NEW" | "USED";
 
 /* ------------------------------------------------------------------ */
 /* Inputs                                                              */
@@ -37,6 +39,8 @@ export interface LotInputRow {
   paidPerSet?: number | null;
   /** Total paid for this line, if the client supplied it. */
   paidTotal?: number | null;
+  /** New/sealed (default) or used. Used lines are valued at the used value. */
+  condition?: ItemCondition | null;
 }
 
 export interface LotAnalysisInput {
@@ -58,6 +62,13 @@ export type PaidBasis = "SUPPLIED_TOTAL" | "SUPPLIED_PER_SET" | "SUPPLIED_ZERO" 
 export interface LotAnalysisRow {
   input: string;
   setNumber: string;
+  type: ItemType;
+  imageUrl: string | null;
+  condition: ItemCondition;
+  ean: string | null;
+  /** Set when an older cached copy was served because the live lookup failed. */
+  cacheNote: string | null;
+  fetchedAt: string | null;
   name: string | null;
   theme: string | null;
   subtheme: string | null;
@@ -201,8 +212,11 @@ export function buildRow(input: LotInputRow, facts: SetFacts, lotPricedAsWhole: 
   const paid = resolvePaid(input, owned);
   const notes: string[] = [];
 
+  const condition: ItemCondition = input.condition === "USED" ? "USED" : "NEW";
   const rrpLine = facts.rrp !== null ? round2(facts.rrp * owned) : null;
-  const valueLine = facts.currentValueNew !== null ? round2(facts.currentValueNew * owned) : null;
+  // The value that counts for this line depends on its condition.
+  const unitValue = condition === "USED" ? facts.usedValue : facts.currentValueNew;
+  const valueLine = unitValue !== null ? round2(unitValue * owned) : null;
 
   // Profit only when both sides are real. Never value-minus-nothing.
   let profitVsPaid: number | null = null;
@@ -218,7 +232,14 @@ export function buildRow(input: LotInputRow, facts: SetFacts, lotPricedAsWhole: 
   } else if (facts.rrp === null) {
     notes.push("No retail price found — excluded from the RRP total");
   }
-  if (facts.currentValueNew === null) {
+  if (facts.cacheNote) {
+    notes.push(facts.cacheNote);
+  }
+  if (condition === "USED" && facts.usedValue === null) {
+    notes.push("Used copy but no used value found — excluded from the value total");
+  } else if (condition === "USED") {
+    notes.push("Used copy — valued at the used value");
+  } else if (facts.currentValueNew === null) {
     notes.push("No current value found — excluded from the value total");
   } else if (facts.valueBasis === "RETAIL_PRICE") {
     notes.push("Still at retail, so the retail price is used as the current value");
@@ -234,6 +255,12 @@ export function buildRow(input: LotInputRow, facts: SetFacts, lotPricedAsWhole: 
   return {
     input: input.input,
     setNumber: facts.setNumber,
+    type: facts.type ?? "UNKNOWN",
+    imageUrl: facts.imageUrl ?? null,
+    condition,
+    ean: facts.ean ?? null,
+    cacheNote: facts.cacheNote ?? null,
+    fetchedAt: facts.fetchedAt ?? null,
     name: facts.name,
     theme: facts.theme,
     subtheme: facts.subtheme,

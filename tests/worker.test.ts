@@ -136,7 +136,7 @@ describe("Worker Operations & Concurrency Tests", () => {
 
       expect(completedJob?.status).toBe(SyncStatus.SUCCESS);
       expect(completedJob?.resultSummary).toBeDefined();
-      expect(completedJob?.resultSummary).toContain("Refreshed");
+      expect(completedJob?.resultSummary).toContain("Re-evaluated");
       expect(completedJob?.completedAt).not.toBeNull();
     } finally {
       await prisma.syncJob.deleteMany({ where: { id: refreshJob.id } });

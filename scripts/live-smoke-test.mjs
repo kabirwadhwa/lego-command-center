@@ -510,11 +510,6 @@ async function main() {
   }
 
   // ==========================================
-  // 15. CATAWIKI / APIFY REAL TEST
-  // ==========================================
-  logResult("Catawiki / Apify Real Test", `${BASE_URL}/pricing`, "Refresh market prices with live Apify", "Token", "Apify Actor run triggers, results persist", "Skipping: APIFY_API_TOKEN not configured", "N/A", "N/A", "NOT_CONFIGURED");
-
-  // ==========================================
   // 16. CATAWIKI MATCHING
   // ==========================================
   logResult("Catawiki Matching", `${BASE_URL}/pricing`, "Validate set number matching constraints", "Observation", "Catawiki listings matched with high confidence", "Skipping", "N/A", "N/A", "NOT_CONFIGURED");

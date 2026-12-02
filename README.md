@@ -151,7 +151,8 @@ All marketplace integrations implement a common interface layout:
   SHOPIFY_SHOP_DOMAIN="your-store.myshopify.com"
   SHOPIFY_ADMIN_ACCESS_TOKEN="shpat_your_token"
   SHOPIFY_WEBHOOK_SECRET="your_webhook_signing_key"
-  APIFY_API_TOKEN="apify_api_your_token"
+  BRICKECONOMY_API_KEY="..."   # BrickEconomy Premium API key (100 lookups/day)
+  BRAVE_SEARCH_API_KEY="..."   # Brave Search API key
   ```
 
 ---

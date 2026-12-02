@@ -10,11 +10,59 @@ import { MarketplaceType, SyncStatus } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 
+export const SHOPIFY_API_VERSION = "2026-07";
+
+export function normaliseShopDomain(shop: string): string {
+  const s = shop.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase();
+  return s.includes(".") ? s : `${s}.myshopify.com`;
+}
+
+/** Client-credentials tokens live ~24h; cached per shop until shortly before expiry. */
+const tokenCache = new Map<string, { token: string; expiresAt: number }>();
+
+/**
+ * A static Admin API token (legacy custom app, `shpat_…`) is used as-is.
+ * Otherwise a Dev Dashboard app's client ID + secret are exchanged for a
+ * short-lived token with the client-credentials grant.
+ */
+export async function resolveShopifyAccessToken(
+  shop: string,
+  creds: { accessToken?: string; clientId?: string; clientSecret?: string }
+): Promise<string> {
+  if (creds.accessToken) return creds.accessToken;
+  if (!creds.clientId || !creds.clientSecret) throw new Error("NOT_CONFIGURED: Shopify credentials are missing.");
+
+  const hit = tokenCache.get(shop);
+  if (hit && hit.expiresAt > Date.now() + 5 * 60_000) return hit.token;
+
+  const res = await fetch(`https://${shop}/admin/oauth/access_token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      client_id: creds.clientId,
+      client_secret: creds.clientSecret,
+      grant_type: "client_credentials",
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(
+      `Shopify token exchange failed (HTTP ${res.status}). Check SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET and that the app is installed on ${shop}. ${body.slice(0, 200)}`
+    );
+  }
+  const json = (await res.json()) as { access_token?: string; expires_in?: number };
+  if (!json.access_token) throw new Error("Shopify token exchange returned no access_token.");
+  tokenCache.set(shop, { token: json.access_token, expiresAt: Date.now() + (json.expires_in ?? 86_000) * 1000 });
+  return json.access_token;
+}
+
 export class ShopifyAdapter implements MarketplaceAdapter {
   private mode: "REAL" | "DEMO";
   private credentials?: {
     shopName?: string;
     accessToken?: string;
+    clientId?: string;
+    clientSecret?: string;
     webhookSecret?: string;
   } | null;
 
@@ -29,14 +77,21 @@ export class ShopifyAdapter implements MarketplaceAdapter {
     }
   }
 
+  /** True when either a static Admin API token or Dev Dashboard client credentials are present. */
+  private hasCredentials(): boolean {
+    const c = this.credentials;
+    return !!c?.shopName && (!!c.accessToken || (!!c.clientId && !!c.clientSecret));
+  }
+
   private async executeGraphQL(query: string, variables: any = {}): Promise<any> {
-    if (!this.credentials?.shopName || !this.credentials?.accessToken) {
+    if (!this.hasCredentials()) {
       throw new Error("NOT_CONFIGURED: Shopify credentials are missing.");
     }
 
-    const { shopName, accessToken } = this.credentials;
-    const cleanShop = shopName.replace("https://", "").replace("http://", "");
-    const url = `https://${cleanShop}/admin/api/2026-07/graphql.json`;
+    const shopName = this.credentials!.shopName!;
+    const cleanShop = normaliseShopDomain(shopName);
+    const accessToken = await resolveShopifyAccessToken(cleanShop, this.credentials!);
+    const url = `https://${cleanShop}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`;
 
     const response = await fetch(url, {
       method: "POST",
@@ -60,12 +115,18 @@ export class ShopifyAdapter implements MarketplaceAdapter {
     return resJson.data;
   }
 
+  /** Raw Admin GraphQL access for the store sync (REAL mode only). */
+  async graphql(query: string, variables: any = {}): Promise<any> {
+    if (this.mode !== "REAL") throw new Error("NOT_CONFIGURED: Shopify is in DEMO mode.");
+    return this.executeGraphQL(query, variables);
+  }
+
   async testConnection(): Promise<{ success: boolean; error?: string }> {
     if (this.mode === "DEMO") {
       return { success: true };
     }
 
-    if (!this.credentials?.shopName || !this.credentials?.accessToken) {
+    if (!this.hasCredentials()) {
       return { success: false, error: "NOT_CONFIGURED: Shopify credentials are missing." };
     }
 
@@ -409,7 +470,7 @@ export class ShopifyAdapter implements MarketplaceAdapter {
       return { success: true, status: "SUCCESS" };
     }
 
-    if (!this.credentials?.shopName || !this.credentials?.accessToken) {
+    if (!this.hasCredentials()) {
       return { success: false, status: "FAILED", error: "NOT_CONFIGURED" };
     }
 
@@ -610,7 +671,7 @@ export class ShopifyAdapter implements MarketplaceAdapter {
       };
     }
 
-    const hasCreds = !!(this.credentials?.shopName && this.credentials?.accessToken);
+    const hasCreds = this.hasCredentials();
     const hasWebhookSecret = !!this.credentials?.webhookSecret;
 
     return {

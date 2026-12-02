@@ -48,11 +48,31 @@ export interface FieldSource {
   url?: string | null;
 }
 
+/** What kind of catalogue item this is. */
+export type ItemType = "SET" | "MINIFIG" | "GEAR" | "UNKNOWN";
+
 export interface SetFacts {
   /** Canonical set number as the source reports it, e.g. "10255-1". */
   setNumber: string;
   /** What the user typed. */
   input: string;
+
+  /** Set, minifig or gear. Optional so older cached/seeded entries still load. */
+  type?: ItemType;
+  /** Box/figure image. Built from the item number, never invented. */
+  imageUrl?: string | null;
+  ean?: string | null;
+  minifigsCount?: number | null;
+  /** BrickEconomy forecast for a new copy, EUR. Retired sets only. */
+  forecast2yNew?: number | null;
+  forecast5yNew?: number | null;
+  /** Used value range, EUR. */
+  usedValueLow?: number | null;
+  usedValueHigh?: number | null;
+  /** Set when an older copy was served because the live lookup failed. */
+  cacheNote?: string | null;
+  /** When the facts were fetched from the source (ISO). */
+  fetchedAt?: string | null;
 
   name: string | null;
   theme: string | null;
@@ -101,6 +121,8 @@ export function emptyFacts(input: string, setNumber: string): SetFacts {
   return {
     setNumber,
     input,
+    type: "UNKNOWN",
+    imageUrl: null,
     name: null,
     theme: null,
     subtheme: null,

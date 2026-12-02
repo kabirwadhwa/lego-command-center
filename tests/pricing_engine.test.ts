@@ -4,7 +4,6 @@ import {
   calculateBreakevenFloor,
   MARKETPLACE_FEES
 } from "@/services/pricing/priceEngineService";
-import { CatawikiScraperService } from "@/services/scraper/catawikiScraper";
 import {
   AlertType,
   ObservationProvenance,
@@ -14,20 +13,11 @@ import {
   InventoryAccount
 } from "@prisma/client";
 
-describe("PriceEngineService & CatawikiScraperService", () => {
+describe("PriceEngineService", () => {
   const originalEnv = process.env.APP_MODE;
-  const originalApifyToken = process.env.APIFY_API_TOKEN;
-
-  beforeAll(async () => {
-    // Setup test environment: ensure unit tests do not make live external API calls
-    delete process.env.APIFY_API_TOKEN;
-  });
 
   afterAll(async () => {
     process.env.APP_MODE = originalEnv;
-    if (originalApifyToken) {
-      process.env.APIFY_API_TOKEN = originalApifyToken;
-    }
     await prisma.$disconnect();
   });
 
@@ -142,39 +132,6 @@ describe("PriceEngineService & CatawikiScraperService", () => {
     });
   });
 
-  describe("Catawiki Scraper Integration & Provenance", () => {
-    it("does NOT fabricate synthetic observations in production mode", async () => {
-      process.env.APP_MODE = "production";
-      const setNumber = "10330";
-      const observations = await CatawikiScraperService.fetchMarketObservations(setNumber, 150.0, 6);
-      // Apify is not configured in test environment -> must return empty array, never synthetic data
-      expect(observations).toEqual([]);
-    });
-
-    it("does NOT fabricate synthetic observations even in demo mode", async () => {
-      process.env.APP_MODE = "demo";
-      const setNumber = "10330";
-      const observations = await CatawikiScraperService.fetchMarketObservations(setNumber, 150.0, 4);
-      // Absolute invariant: no simulated data anywhere in application runtime
-      expect(observations).toEqual([]);
-    });
-
-    it("parses Apify dataset items and enforces exact set number boundary matching", () => {
-      const rawMockItems = [
-        { id: "lot-1", title: "LEGO Icons 10330 Concorde Sealed", currentBid: 185.0, currency: "EUR" },
-        { id: "lot-2", title: "LEGO 1033 Vintage Car (Wrong Set)", currentBid: 40.0, currency: "EUR" },
-        { id: "lot-3", title: "LEGO 103301 Space Shuttle (Wrong Set)", currentBid: 300.0, currency: "EUR" },
-        { id: "lot-4", title: "Lot with LEGO 10330 Concorde In Box", soldPrice: 210.0, currency: "EUR" }
-      ];
-
-      const parsed = CatawikiScraperService.parseApifyDataset(rawMockItems, "10330");
-      expect(parsed.length).toBe(2);
-      expect(parsed[0].price).toBe(185.0);
-      expect(parsed[0].priceType).toBe("CURRENT_BID");
-      expect(parsed[1].price).toBe(210.0);
-      expect(parsed[1].priceType).toBe("SOLD_PRICE");
-    });
-  });
 
   describe("End-to-End Pricing Engine Evaluation", () => {
     let testProduct: Product;

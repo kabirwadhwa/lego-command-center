@@ -98,10 +98,9 @@ export class CatawikiAdapter implements MarketplaceAdapter {
     const setNumber = setMatch ? setMatch[1] : null;
 
     if (setNumber) {
-      const { CatawikiScraperService } = await import("../scraper/catawikiScraper");
       const prisma = (await import("@/lib/prisma")).default;
 
-      let snapshots = await prisma.marketPriceSnapshot.findMany({
+      const snapshots = await prisma.marketPriceSnapshot.findMany({
         where: {
           product: { setNumber },
           marketplace: "CATAWIKI"
@@ -109,18 +108,6 @@ export class CatawikiAdapter implements MarketplaceAdapter {
         orderBy: { capturedAt: "desc" },
         take: 20
       });
-
-      if (snapshots.length === 0) {
-        await CatawikiScraperService.refreshSetPrices(setNumber);
-        snapshots = await prisma.marketPriceSnapshot.findMany({
-          where: {
-            product: { setNumber },
-            marketplace: "CATAWIKI"
-          },
-          orderBy: { capturedAt: "desc" },
-          take: 20
-        });
-      }
 
       if (snapshots.length > 0) {
         return snapshots.map(s => ({
@@ -168,10 +155,8 @@ export class CatawikiAdapter implements MarketplaceAdapter {
   }
 
   async testConnection(): Promise<{ success: boolean; error?: string }> {
-    if (this.mode === "DEMO" || Boolean(process.env.APIFY_API_TOKEN)) {
-      return { success: true };
-    }
-    return { success: true }; // Scraper fallback operates without external API key
+    // Catawiki has no seller API; it is a manual listing channel.
+    return { success: true };
   }
 }
 

@@ -15,7 +15,7 @@
 
 import { SetFacts, emptyFacts } from "./types";
 import { Fetcher, baseSetNumber, fetchSetFacts } from "./brickEconomyClient";
-import { SET_FACTS_SEED } from "./setFactsSeed";
+import { SET_FACTS_SEED, SEED_CAPTURED_AT } from "./setFactsSeed";
 
 export interface EvidenceValuation {
   /** Median of real sold observations, in EUR. */
@@ -28,14 +28,23 @@ export type EvidenceLookup = (facts: SetFacts) => Promise<EvidenceValuation>;
 
 export interface LookupOptions {
   fetcher?: Fetcher;
-  /** Parallel lookups. Kept modest to stay polite to the source. */
+  /** Parallel lookups. The API allows ~30/min, so keep this modest. */
   concurrency?: number;
-  /** Cache lifetime. Prices move slowly; the default is 6 hours. */
+  /** Freshness of a good answer. Default 3 days: values move slowly and the API quota is 100/day. */
   ttlMs?: number;
+  /** Skip every cache and spend a quota call. Falls back to cache if the call fails. */
   forceRefresh?: boolean;
+  /** Persistent cache (DB). Without it only the in-memory cache is used. */
+  store?: FactsStore | null;
   /** Supply to enable the web-search fallback for missing values. */
   evidenceLookup?: EvidenceLookup;
   onProgress?: (done: number, total: number) => void;
+}
+
+/** Persistent cache of catalogue answers, keyed by base set/minifig number. */
+export interface FactsStore {
+  get(key: string): Promise<{ facts: SetFacts; fetchedAt: Date } | null>;
+  set(key: string, facts: SetFacts): Promise<void>;
 }
 
 interface CacheEntry {
@@ -43,7 +52,9 @@ interface CacheEntry {
   at: number;
 }
 
-const DEFAULT_TTL_MS = 6 * 60 * 60 * 1000;
+const DEFAULT_TTL_MS = 3 * 24 * 60 * 60 * 1000;
+/** A "not found" answer is kept longer: it does not change and costs quota to re-ask. */
+const NOT_FOUND_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const cache = new Map<string, CacheEntry>();
 
 export function clearSetFactsCache(): void {
@@ -67,36 +78,66 @@ async function pool<T, R>(items: T[], limit: number, worker: (item: T, index: nu
   return results;
 }
 
+function fresh(facts: SetFacts, at: number, ttl: number): boolean {
+  const life = facts.resolutionError === "Not found on BrickEconomy" ? NOT_FOUND_TTL_MS : ttl;
+  return Date.now() - at < life;
+}
+
+function served(facts: SetFacts, input: string, note: string | null): SetFacts {
+  return { ...facts, input, cacheNote: note ?? facts.cacheNote ?? null };
+}
+
 /**
- * Looks up one set, applying the web-search fallback when the catalogue has no
- * current value. Never throws: a failure is recorded on the facts object.
+ * Looks up one set or minifig. Order:
+ *   memory cache -> DB cache (fresh) -> BrickEconomy API -> stale DB copy ->
+ *   captured seed. Never throws: a failure is recorded on the facts object.
  */
 export async function lookupSet(input: string, options: LookupOptions = {}): Promise<SetFacts> {
   const key = baseSetNumber(input);
   const ttl = options.ttlMs ?? DEFAULT_TTL_MS;
+  const store = options.store ?? null;
+
+  let stored: { facts: SetFacts; fetchedAt: Date } | null = null;
+  if (store) {
+    try {
+      stored = await store.get(key);
+    } catch {
+      stored = null;
+    }
+  }
 
   if (!options.forceRefresh) {
     const hit = cache.get(key);
-    if (hit && Date.now() - hit.at < ttl) {
-      return { ...hit.facts, input };
-    }
-
-    // Served first: a cache of real catalogue data captured ahead of time.
-    // This is what lets the hosted app return real values even when its
-    // datacenter IP is challenged by the source. The live fetch below still
-    // runs for anything not seeded, and forceRefresh skips the seed entirely.
-    const seeded = SET_FACTS_SEED[key];
-    if (seeded) {
-      return { ...seeded, input };
+    if (hit && fresh(hit.facts, hit.at, ttl)) return served(hit.facts, input, null);
+    if (stored && fresh(stored.facts, stored.fetchedAt.getTime(), ttl)) {
+      cache.set(key, { facts: stored.facts, at: stored.fetchedAt.getTime() });
+      return served(stored.facts, input, null);
     }
   }
 
   let facts: SetFacts;
   try {
     facts = await fetchSetFacts(input, options.fetcher);
+    facts.cacheNote = null;
+    if (store) {
+      try {
+        await store.set(key, facts);
+      } catch {
+        // cache write is best-effort
+      }
+    }
   } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    if (stored) {
+      const day = stored.fetchedAt.toISOString().slice(0, 10);
+      return served(stored.facts, input, `Cached ${day} — live lookup unavailable: ${reason}`);
+    }
+    const seeded = SET_FACTS_SEED[key];
+    if (seeded) {
+      return served(seeded, input, `From the ${SEED_CAPTURED_AT} snapshot — live lookup unavailable: ${reason}`);
+    }
     facts = emptyFacts(input, key);
-    facts.resolutionError = `Lookup failed: ${err instanceof Error ? err.message : String(err)}`;
+    facts.resolutionError = reason;
   }
 
   // Fill a missing value from real sold observations across the web.
@@ -112,8 +153,6 @@ export async function lookupSet(input: string, options: LookupOptions = {}): Pro
           field: "currentValueNew",
           source: `Web search (${ev.observations} sold observations: ${ev.marketplaces.join(", ")})`,
         });
-        // A value found this way clears a "not found" error only if the
-        // catalogue lookup was the thing that failed, not the parse.
         if (facts.resolutionError === "Not found on BrickEconomy") {
           facts.resolutionError = null;
         }
@@ -123,8 +162,10 @@ export async function lookupSet(input: string, options: LookupOptions = {}): Pro
     }
   }
 
-  cache.set(key, { facts, at: Date.now() });
-  return facts;
+  if (!facts.resolutionError || facts.resolutionError === "Not found on BrickEconomy") {
+    cache.set(key, { facts, at: Date.now() });
+  }
+  return served(facts, input, null);
 }
 
 /**
@@ -143,7 +184,7 @@ export async function lookupSets(
   const distinct = [...new Set(inputs.map((i) => baseSetNumber(i)).filter((k) => k.length > 0))];
   let done = 0;
 
-  const fetched = await pool(distinct, options.concurrency ?? 4, async (key) => {
+  const fetched = await pool(distinct, options.concurrency ?? 3, async (key) => {
     const facts = await lookupSet(key, options);
     done += 1;
     options.onProgress?.(done, distinct.length);

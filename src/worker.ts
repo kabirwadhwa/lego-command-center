@@ -2,7 +2,6 @@ import { SyncOperation, SyncStatus, AlertType, AlertSeverity, SyncJob } from "@p
 import crypto from "crypto";
 import prisma from "@/lib/prisma";
 import { MarketplaceFactory } from "./services/marketplace/factory";
-import { CatawikiScraperService } from "./services/scraper/catawikiScraper";
 import { PriceEngineService } from "./services/pricing/priceEngineService";
 
 export const WORKER_ID = `worker-${crypto.randomUUID()}`;
@@ -91,10 +90,9 @@ export async function executeJob(job: SyncJob): Promise<void> {
           }
 
           const setNumber = variant.product.setNumber;
-          const freshObservations = await CatawikiScraperService.refreshSetPrices(setNumber);
           const rec = await PriceEngineService.evaluateVariant(variant.id);
 
-          resultSummary = `Refreshed ${freshObservations.count} observation(s) for Set ${setNumber}. New recommendation: €${rec?.recommendedPrice ?? 0} (Status: ${rec?.status ?? "INSUFFICIENT_DATA"}).`;
+          resultSummary = `Re-evaluated Set ${setNumber}. New recommendation: €${rec?.recommendedPrice ?? 0} (Status: ${rec?.status ?? "INSUFFICIENT_DATA"}).`;
         } else {
           const sweep = await PriceEngineService.runFullPricingSweep(30);
           resultSummary = `Portfolio pricing sweep evaluated ${sweep.processed} set(s), generated ${sweep.recommendationsCreated} recommendation(s), and ${sweep.alertsGenerated} alert(s).`;

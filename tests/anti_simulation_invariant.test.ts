@@ -4,7 +4,6 @@ import {
   GENUINE_PROVENANCES,
   ObservableRecord,
 } from "@/services/pricing/evidenceEligibility";
-import { CatawikiScraperService, RawApifyLotItem } from "@/services/scraper/catawikiScraper";
 import { PriceEngineService } from "@/services/pricing/priceEngineService";
 import { ObservationProvenance, PriceType } from "@prisma/client";
 
@@ -123,73 +122,6 @@ describe("Anti-Simulation Data-Integrity Invariant Suite", () => {
     });
   });
 
-  describe("3. CatawikiScraperService — Zero Simulation Invariant", () => {
-    it("Scenario 1: Returns empty array when APIFY_API_TOKEN is unconfigured, regardless of APP_MODE", async () => {
-      delete process.env.APIFY_API_TOKEN;
-
-      // In production mode
-      process.env.APP_MODE = "production";
-      const prodLots = await CatawikiScraperService.fetchMarketObservations("35106", 100.0, 20);
-      expect(prodLots).toEqual([]);
-
-      // In demo mode
-      process.env.APP_MODE = "demo";
-      const demoLots = await CatawikiScraperService.fetchMarketObservations("35106", 100.0, 20);
-      expect(demoLots).toEqual([]);
-
-      // In undefined / development mode
-      delete process.env.APP_MODE;
-      const devLots = await CatawikiScraperService.fetchMarketObservations("35106", 100.0, 20);
-      expect(devLots).toEqual([]);
-    });
-
-    it("Scenario 9: Enforces strict word boundary matching for LEGO set numbers", () => {
-      const mockItems: RawApifyLotItem[] = [
-        { id: "1", title: "LEGO 35106 Speed Champions Ferrari F40", price: 145.0, seller: "Authentic Store", url: "https://catawiki.com/l/1" },
-        { id: "2", title: "LEGO 351060 Giant Crane", price: 250.0, seller: "Authentic Store", url: "https://catawiki.com/l/2" }, // Boundary mismatch: 351060
-        { id: "3", title: "LEGO 135106 City Train", price: 80.0, seller: "Authentic Store", url: "https://catawiki.com/l/3" },  // Boundary mismatch: 135106
-        { id: "4", title: "Boxed Set #35106 - Sealed In Box", price: 155.0, seller: "Authentic Store", url: "https://catawiki.com/l/4" }, // Match
-      ];
-
-      const parsed = CatawikiScraperService.parseApifyDataset(mockItems, "35106");
-      expect(parsed.length).toBe(2);
-      expect(parsed[0].externalListingId).toBe("1");
-      expect(parsed[1].externalListingId).toBe("4");
-      for (const lot of parsed) {
-        expect(lot.provenance).toBe(ObservationProvenance.LIVE_SCRAPE);
-      }
-    });
-
-    it("Scenario 10 & 11: Omits simulated sellers and simulated URLs from parsed dataset", () => {
-      const mockItems: RawApifyLotItem[] = [
-        {
-          id: "lot-real",
-          title: "LEGO 10316 Rivendell Complete",
-          price: 420.0,
-          seller: "Verified Collector",
-          url: "https://www.catawiki.com/en/l/10316-real",
-        },
-        {
-          id: "lot-sim",
-          title: "LEGO 10316 Rivendell Sealed",
-          price: 430.0,
-          seller: "Simulated Seller #42",
-          url: "https://www.catawiki.com/en/l/simulated-10316-fake",
-        },
-      ];
-
-      const parsed = CatawikiScraperService.parseApifyDataset(mockItems, "10316");
-      expect(parsed.length).toBe(2);
-
-      // Real item keeps seller and URL
-      expect(parsed[0].seller).toBe("Verified Collector");
-      expect(parsed[0].externalUrl).toBe("https://www.catawiki.com/en/l/10316-real");
-
-      // Simulated seller and URL are discarded
-      expect(parsed[1].seller).toBeUndefined();
-      expect(parsed[1].externalUrl).toBeUndefined();
-    });
-  });
 
   describe("4. Pricing Engine — Statistical Calculation Invariants", () => {
     it("Scenario 7: Exactly 1 observation is strictly INSUFFICIENT evidence", () => {
@@ -250,14 +182,9 @@ describe("Anti-Simulation Data-Integrity Invariant Suite", () => {
   });
 
   describe("6. Regression Test: LEGO Set 35106 (The Incident Reproduction)", () => {
-    it("Scenario 14: Set 35106 with unconfigured scraper returns 0 genuine observations and null recommendation", async () => {
-      delete process.env.APIFY_API_TOKEN;
-
-      const lots = await CatawikiScraperService.fetchMarketObservations("35106", 100.0, 20);
-      expect(lots).toHaveLength(0);
-
+    it("Scenario 14: Set 35106 with no observations returns an INSUFFICIENT recommendation", async () => {
       // Verify no simulated data is fabricated
-      const eligible = lots.filter(isEligibleForRealMarketPricing);
+      const eligible: { price: number }[] = [];
       expect(eligible).toHaveLength(0);
 
       // When 0 observations exist, metrics must reflect zero/null

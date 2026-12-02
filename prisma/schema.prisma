@@ -513,3 +513,50 @@ enum SyncOperation {
   REFRESH_PRICE_OBSERVATIONS
   RECONCILE
 }
+
+// Cache of catalogue answers (BrickEconomy API). The API allows 100 calls a
+// day, so every answer is kept and reused; `key` is the base set number
+// ("10255") or minifig number ("sw0509").
+model CatalogCache {
+  key       String   @id
+  type      String   @default("UNKNOWN")
+  payload   Json
+  notFound  Boolean  @default(false)
+  fetchedAt DateTime @default(now())
+
+  @@index([fetchedAt])
+}
+
+// Mirror of every variant in the Shopify store (matched to our catalogue or
+// not), refreshed by the Shopify sync. Read-only view of what the store shows.
+model ShopifyStoreVariant {
+  id               String   @id // Shopify ProductVariant GID
+  shopifyProductId String
+  productTitle     String
+  variantTitle     String?
+  sku              String?
+  barcode          String?
+  price            Decimal  @db.Decimal(12, 2)
+  compareAtPrice   Decimal? @db.Decimal(12, 2)
+  quantity         Int?
+  status           String // ACTIVE | DRAFT | ARCHIVED
+  handle           String?
+  imageUrl         String?
+  storeUrl         String?
+  setNumber        String?
+  productVariantId String? // our ProductVariant when matched
+  syncedAt         DateTime @default(now())
+
+  @@index([productVariantId])
+  @@index([setNumber])
+}
+
+// Last run of an integration sync (Shopify for now).
+model IntegrationSync {
+  id              String    @id // "shopify"
+  lastSyncAt      DateTime?
+  lastStatus      String?
+  lastSummaryJson String?
+  lastOrderSyncAt DateTime?
+  updatedAt       DateTime  @updatedAt
+}

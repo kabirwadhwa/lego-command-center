@@ -1,6 +1,5 @@
 import { ResolvedLegoProduct } from "@/services/catalog/productIdentificationService";
 import { IMarketResearchProvider, MarketEvidence, ProviderResult } from "./types";
-import { CatawikiProvider } from "./catawikiProvider";
 import { EbayProvider } from "./ebayProvider";
 import { BrickLinkProvider } from "./bricklinkProvider";
 import { WebSearchProvider } from "./webSearchProvider";
@@ -26,7 +25,6 @@ export class MultiSourceProviderOrchestrator {
 
   constructor(customProviders?: IMarketResearchProvider[]) {
     this.providers = customProviders || [
-      new CatawikiProvider(),
       new EbayProvider(),
       new BrickLinkProvider(),
       new WebSearchProvider(),

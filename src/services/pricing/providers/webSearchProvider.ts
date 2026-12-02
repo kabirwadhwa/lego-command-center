@@ -5,10 +5,7 @@ import { EvidenceValidator } from "./evidenceValidator";
 import {
   ISearchDriver,
   SearchResultItem,
-  GoogleCustomSearchDriver,
-  SerpApiDriver,
   BraveSearchDriver,
-  DuckDuckGoHtmlDriver,
   stripSearchHtml,
   createDefaultDrivers,
   selectActiveDriver,
@@ -17,10 +14,7 @@ import {
 // Re-exported so existing importers keep working.
 export type { ISearchDriver, SearchResultItem };
 export {
-  GoogleCustomSearchDriver,
-  SerpApiDriver,
   BraveSearchDriver,
-  DuckDuckGoHtmlDriver,
   stripSearchHtml,
   createDefaultDrivers,
   selectActiveDriver,
@@ -30,11 +24,7 @@ export class WebSearchProvider implements IMarketResearchProvider {
   id = "web_search";
   name = "Web Search Engine";
 
-  /**
-   * Keyed drivers first — they are higher quality when configured. The
-   * keyless DuckDuckGo driver is last so that web search always has a
-   * working engine even with no environment variables set at all.
-   */
+  /** Brave Search API; off when BRAVE_SEARCH_API_KEY is not set. */
   private drivers: ISearchDriver[] = createDefaultDrivers();
 
   getActiveDriver(): ISearchDriver | null {
@@ -76,7 +66,7 @@ export class WebSearchProvider implements IMarketResearchProvider {
         providerName: this.name,
         status: "NOT_CONFIGURED",
         evidence: [],
-        error: "Web Search unconfigured. Set GOOGLE_SEARCH_API_KEY + GOOGLE_SEARCH_ENGINE_ID, SERPAPI_API_KEY, or BRAVE_SEARCH_API_KEY in environment variables.",
+        error: "Web search off: set BRAVE_SEARCH_API_KEY in the Railway variables.",
       };
     }
 

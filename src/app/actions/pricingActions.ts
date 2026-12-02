@@ -4,6 +4,8 @@ import { checkRole } from "@/lib/auth";
 import { UserRole } from "@prisma/client";
 import { LotInputRow, LotAnalysis, analyseLot } from "@/services/pricing/lotAnalysisService";
 import { lookupSets, createEvidenceLookup } from "@/services/pricing/setFacts/setFactsService";
+import { prismaFactsStore } from "@/services/pricing/setFacts/catalogCache";
+import { apiKey, fetchUsage, UsageInfo } from "@/services/pricing/setFacts/brickEconomyClient";
 
 /** Guard against a paste that would fire thousands of outbound lookups. */
 const MAX_ROWS = 400;
@@ -48,6 +50,7 @@ export async function analyzeLotAction(params: AnalyzeLotParams): Promise<Analyz
       rows.map((r) => r.input),
       {
         forceRefresh: params.forceRefresh,
+        store: prismaFactsStore,
         evidenceLookup: params.useWebSearch ? createEvidenceLookup() : undefined,
       }
     );
@@ -64,5 +67,22 @@ export async function analyzeLotAction(params: AnalyzeLotParams): Promise<Analyz
       success: false,
       error: err instanceof Error ? err.message : "The analysis could not be completed.",
     };
+  }
+}
+
+export type CatalogUsageResult =
+  | { configured: false }
+  | { configured: true; usage: UsageInfo | null; error: string | null; cachedItems: number };
+
+/** BrickEconomy quota for today. The usage endpoint is free (does not use quota). */
+export async function catalogUsageAction(): Promise<CatalogUsageResult> {
+  await checkRole([UserRole.VIEWER, UserRole.FAMILY_SELLER, UserRole.ADMIN]);
+  if (!apiKey()) return { configured: false };
+  const { default: prisma } = await import("@/lib/prisma");
+  const cachedItems = await prisma.catalogCache.count().catch(() => 0);
+  try {
+    return { configured: true, usage: await fetchUsage(), error: null, cachedItems };
+  } catch (err) {
+    return { configured: true, usage: null, error: err instanceof Error ? err.message : String(err), cachedItems };
   }
 }

@@ -4,7 +4,6 @@ import { useState, useEffect } from "react";
 import {
   acceptPriceRecommendationAction,
   runPricingEngineAction,
-  refreshMarketPricesAction,
   researchLegoSetAction,
   getRecentResearchAction,
   addResearchedSetToInventoryAction,
@@ -158,7 +157,7 @@ interface PricingManagerProps {
 }
 
 const CHANNELS = [
-  { id: "CATAWIKI", name: "Catawiki Auctions", sourceType: "Live Scraper", notes: "12.5% fee · Buyer pays shipping" },
+  { id: "CATAWIKI", name: "Catawiki Auctions", sourceType: "Listing channel", notes: "12.5% fee · Buyer pays shipping" },
   { id: "SHOPIFY", name: "Shopify Store", sourceType: "Store Inventory", notes: "2.9% + €0.30 payment fee · Customer shipping" },
   { id: "BOL", name: "Bol.com Plaza", sourceType: "Pricing Economics", notes: "15% fee + €6.50 postage" },
   { id: "EBAY", name: "eBay", sourceType: "Pricing Economics", notes: "13.25% + €0.35 fee + €6.50 postage" },
@@ -174,7 +173,6 @@ export default function PricingManager({
   const [recentResearches, setRecentResearches] = useState<RecentResearchItem[]>(initialRecentResearches);
   const [actingId, setActingId] = useState<string | null>(null);
   const [isSweeping, setIsSweeping] = useState(false);
-  const [refreshingSet, setRefreshingSet] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -262,7 +260,7 @@ export default function PricingManager({
       : null;
 
     try {
-      setTimeout(() => setResearchStatusText("Querying multi-source providers (Catawiki, eBay, BrickLink, Web)..."), 350);
+      setTimeout(() => setResearchStatusText("Querying market providers (BrickLink, eBay, Brave web search)..."), 350);
       setTimeout(() => setResearchStatusText("Verifying candidate evidence & calculating prices..."), 800);
 
       const res = await researchLegoSetAction({
@@ -462,28 +460,6 @@ export default function PricingManager({
     }
   };
 
-  // 7. Refresh Market Prices for Specific Set
-  const handleRefreshSet = async (setNumber: string) => {
-    setRefreshingSet(setNumber);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-
-    try {
-      const res = await refreshMarketPricesAction(setNumber);
-      if (res.success) {
-        setSuccessMsg(`Refreshed ${res.count} live Catawiki observations for Set ${setNumber}.`);
-        window.location.reload();
-      } else {
-        setErrorMsg(res.error || `Failed to refresh Catawiki data for ${setNumber}.`);
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to fetch Catawiki observations.";
-      setErrorMsg(msg);
-    } finally {
-      setRefreshingSet(null);
-    }
-  };
-
   return (
     <div className="space-y-8">
       {/* ========================================================================= */}
@@ -607,10 +583,9 @@ export default function PricingManager({
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
             {[
-              { id: "catawiki", name: "Catawiki", defaultStatus: "Apify Scraper" },
               { id: "ebay", name: "eBay", defaultStatus: "Finding API" },
               { id: "bricklink", name: "BrickLink Price Guide", defaultStatus: "Price Guide & Market Data" },
-              { id: "web_search", name: "Web Search", defaultStatus: "Google / Serp / Brave" },
+              { id: "web_search", name: "Web Search", defaultStatus: "Brave Search" },
             ].map((prov) => {
               const liveStatus = activeResearch?.providerStatuses?.find(
                 p => p.providerId === prov.id || p.providerName.toLowerCase().includes(prov.id)
@@ -1287,7 +1262,6 @@ export default function PricingManager({
                 ? rec.recommendedPrice - (rec.variant.cost as number)
                 : null;
               const isActing = actingId === rec.id;
-              const isRefreshing = refreshingSet === rec.variant.setNumber;
 
               // Truthful confidence: never fallback to 75%
               const confidence = rec.confidenceScore !== undefined && rec.confidenceScore !== null
@@ -1402,16 +1376,7 @@ export default function PricingManager({
                     </div>
 
                     {/* Footer Actions */}
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-                      <button
-                        onClick={() => handleRefreshSet(rec.variant.setNumber)}
-                        disabled={isRefreshing || !canEdit}
-                        className="text-[11px] text-slate-400 hover:text-white font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <span>{isRefreshing ? "⏳" : "🔄"}</span>
-                        <span>{isRefreshing ? "Refreshing Bids..." : "Refresh Catawiki Bids"}</span>
-                      </button>
-
+                    <div className="flex items-center justify-end pt-2 border-t border-slate-800">
                       <button
                         onClick={() => handleAccept(rec.id)}
                         disabled={isActing || !canEdit}

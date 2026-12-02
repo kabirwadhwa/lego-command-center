@@ -1,6 +1,5 @@
 import prisma from "@/lib/prisma";
 import { AlertSeverity, AlertType, PriceType, Prisma } from "@prisma/client";
-import { CatawikiScraperService } from "../scraper/catawikiScraper";
 import {
   MARKETPLACE_FEES,
   MarketplaceFeeStructure,
@@ -296,7 +295,7 @@ export class PriceEngineService {
     // 1. Query recent observations (last 45 days)
     // Production invariant: strictly genuine observations only across all runtimes
     const fortyFiveDaysAgo = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000);
-    let rawSnapshots = await prisma.marketPriceSnapshot.findMany({
+    const rawSnapshots = await prisma.marketPriceSnapshot.findMany({
       where: {
         productId: variant.productId,
         capturedAt: { gte: fortyFiveDaysAgo },
@@ -304,23 +303,9 @@ export class PriceEngineService {
       },
       orderBy: { capturedAt: "desc" }
     });
-    let snapshots = rawSnapshots.filter(isValuationEligibleEvidence);
+    const snapshots = rawSnapshots.filter(isValuationEligibleEvidence);
 
-    // If fewer than 2 genuine observations, trigger fresh scrape
-    if (snapshots.length < 2) {
-      await CatawikiScraperService.refreshSetPrices(setNumber);
-      rawSnapshots = await prisma.marketPriceSnapshot.findMany({
-        where: {
-          productId: variant.productId,
-          capturedAt: { gte: fortyFiveDaysAgo },
-          provenance: { in: [...GENUINE_PROVENANCES] },
-        },
-        orderBy: { capturedAt: "desc" }
-      });
-      snapshots = rawSnapshots.filter(isValuationEligibleEvidence);
-    }
-
-    // If STILL fewer than 2 observations, return insufficient evidence state
+    // Fewer than 2 observations, return insufficient evidence state
     if (snapshots.length < 2) {
       const existingAlert = await prisma.alert.findFirst({
         where: {

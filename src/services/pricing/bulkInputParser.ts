@@ -26,14 +26,29 @@ export interface ParsedBulkInput {
     owned?: string;
     paidPerSet?: string;
     paidTotal?: string;
+    condition?: string;
   };
 }
 
 /** 3-8 digits, optional "-1" style suffix. Covers sets and promotional items. */
 const SET_NUMBER_RE = /^(\d{3,8})(-\d{1,2})?$/;
 
+/** BrickLink-style minifig numbers: sw0509, hp001, col123. */
+const MINIFIG_RE = /^[a-z]{2,5}\d{3,4}[a-z]?$/i;
+
 export function looksLikeSetNumber(token: string): boolean {
-  return SET_NUMBER_RE.test(token.trim());
+  const t = token.trim();
+  return SET_NUMBER_RE.test(t) || MINIFIG_RE.test(t);
+}
+
+/** Reads a condition word. Null when the text says nothing about condition. */
+export function parseCondition(raw: unknown): "NEW" | "USED" | null {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw).toLowerCase();
+  if (!s.trim()) return null;
+  if (/\b(used|gebruikt|tweedehands|2dehands|opened|open box|built|complete|incomplete|loose|partial|no box)\b/.test(s)) return "USED";
+  if (/\b(new|nieuw|sealed|misb|nib|bnib|neuf)\b/.test(s)) return "NEW";
+  return null;
 }
 
 function cleanToken(raw: string): string {
@@ -96,14 +111,23 @@ export function parseFreeText(text: string): ParsedBulkInput {
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
 
+  // A "New:" / "Used:" heading applies to the lines under it.
+  let sectionCondition: "NEW" | "USED" | null = null;
+
   for (const line of lines) {
-    // Skip anything that is plainly a heading rather than data.
-    if (/^(new|used|sets?|lot|total|codes?)\s*:?\s*$/i.test(line)) continue;
+    const heading = line.match(/^(new|used|nieuw|gebruikt|sets?|lot|total|codes?)\s*:?\s*$/i);
+    if (heading) {
+      const c = parseCondition(heading[1]);
+      if (c) sectionCondition = c;
+      continue;
+    }
 
     const parts = line
       .split(/[,|\t]+/)
       .map((p) => p.trim())
       .filter((p) => p.length > 0);
+
+    const lineCondition = parseCondition(line) ?? sectionCondition;
 
     // Structured: first field is the set, then quantity, then paid.
     const first = cleanToken(parts[0] ?? "");
@@ -116,6 +140,7 @@ export function parseFreeText(text: string): ParsedBulkInput {
         input: first,
         owned: owned !== null && owned > 0 ? Math.floor(owned) : 1,
         paidTotal: paid,
+        condition: lineCondition,
       });
       continue;
     }
@@ -137,7 +162,7 @@ export function parseFreeText(text: string): ParsedBulkInput {
         if (next && /^x\s*\d{1,3}$/i.test(next)) i += 1;
       }
 
-      rows.push({ input: tok, owned, paidTotal: null });
+      rows.push({ input: tok, owned, paidTotal: null, condition: lineCondition });
       matchedAny = true;
     }
 
@@ -165,6 +190,7 @@ const PATTERNS = {
     /lego\s*(no|nr|number|code)/i,
     /^code$/i,
   ],
+  condition: [/^(condition|conditie|staat|state|quality|kwaliteit)$/i, /condition|conditie|quality/i],
   owned: [/^(qty|quantity|owned|copies|count|units)$/i, /quantity|owned|copies/i, /aantal/i, /^stuks$/i],
   paidTotal: [
     /paid\s*(total|tot|sum)/i,
@@ -213,6 +239,7 @@ export function parseSheetRows(sheetRows: SheetRow[], headerOverrides?: Partial<
   const ownedCol = headerOverrides?.owned ?? findColumn(headers, PATTERNS.owned);
   const paidTotalCol = headerOverrides?.paidTotal ?? findColumn(headers, PATTERNS.paidTotal);
   const paidPerCol = headerOverrides?.paidPerSet ?? findColumn(headers, PATTERNS.paidPerSet);
+  const conditionCol = headerOverrides?.condition ?? findColumn(headers, PATTERNS.condition);
 
   if (!setCol) {
     // Fall back to whichever column actually contains set numbers.
@@ -252,6 +279,7 @@ export function parseSheetRows(sheetRows: SheetRow[], headerOverrides?: Partial<
       owned: ownedVal !== null && ownedVal > 0 ? Math.floor(ownedVal) : 1,
       paidTotal: paidTotalVal,
       paidPerSet: paidTotalVal === null ? paidPerVal : null,
+      condition: conditionCol ? parseCondition(r[conditionCol]) : null,
     });
   }
 
@@ -263,6 +291,7 @@ export function parseSheetRows(sheetRows: SheetRow[], headerOverrides?: Partial<
       owned: ownedCol,
       paidPerSet: paidTotalCol === undefined ? paidPerCol : undefined,
       paidTotal: paidTotalCol,
+      condition: conditionCol,
     },
   };
 }

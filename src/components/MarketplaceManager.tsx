@@ -222,10 +222,10 @@ export default function MarketplaceManager({ initialMarketplaces }: MarketplaceM
                       {m.id === MarketplaceType.SHOPIFY && (
                         <>
                           <Link
-                            href="/marketplaces/shopify/import"
+                            href="/marketplaces/shopify"
                             className="w-full py-2 px-4 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-xs rounded-lg transition-colors shadow-md shadow-blue-500/10 text-center block"
                           >
-                            Onboard & Import Catalog
+                            Store, prices &amp; orders
                           </Link>
                           <Link
                             href="/marketplaces/shopify/reconciliation"

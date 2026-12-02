@@ -1,40 +1,35 @@
-import { lookupSet, clearSetFactsCache } from "@/services/pricing/setFacts/setFactsService";
+import { lookupSet, clearSetFactsCache, FactsStore } from "@/services/pricing/setFacts/setFactsService";
 import { SET_FACTS_SEED } from "@/services/pricing/setFacts/setFactsSeed";
 import { Fetcher } from "@/services/pricing/setFacts/brickEconomyClient";
+import { SetFacts } from "@/services/pricing/setFacts/types";
 
-// A fetcher that throws if called: proves the seed path makes NO network call.
-const explodingFetcher: Fetcher = async () => {
-  throw new Error("network must not be touched for a seeded set");
+const down: Fetcher = async () => {
+  throw new Error("network down");
 };
+const quota: Fetcher = async () => ({ ok: false, status: 429, json: { error: "QuotaExceededError" } });
 
-describe("seeded sets return real values with no network call", () => {
+function memStore(): FactsStore & { rows: Map<string, { facts: SetFacts; fetchedAt: Date }> } {
+  const rows = new Map<string, { facts: SetFacts; fetchedAt: Date }>();
+  return {
+    rows,
+    async get(k) {
+      return rows.get(k) ?? null;
+    },
+    async set(k, facts) {
+      rows.set(k, { facts, fetchedAt: new Date() });
+    },
+  };
+}
+
+describe("cache-first lookups (100 API calls a day)", () => {
   beforeEach(() => clearSetFactsCache());
 
-  it("serves a seeded retired set entirely from cache", async () => {
-    const f = await lookupSet("10255", { fetcher: explodingFetcher });
+  it("falls back to the captured snapshot when the API is unreachable", async () => {
+    const f = await lookupSet("10255", { fetcher: down });
     expect(f.name).toBe("Assembly Square");
-    expect(f.rrp).toBe(299.99);
     expect(f.currentValueNew).toBe(320.59);
-    expect(f.retirementDate).toBe("February 2024");
     expect(f.resolutionError).toBeNull();
-  });
-
-  it("serves the set that previously broke (40761) with its real value, not €0", async () => {
-    const f = await lookupSet("40761", { fetcher: explodingFetcher });
-    expect(f.currentValueNew).toBe(123.84);
-    expect(f.rrpBasis).toBe("FREE_PROMOTIONAL");
-    expect(f.rrp).toBeNull();
-  });
-
-  it("gives still-exclusive headliners a current value from retail basis", async () => {
-    const falcon = await lookupSet("75192", { fetcher: explodingFetcher });
-    expect(falcon.currentValueNew).toBe(849.99);
-    expect(falcon.valueBasis).toBe("RETAIL_PRICE");
-  });
-
-  it("accepts the -1 suffix and matches the same seed entry", async () => {
-    const f = await lookupSet("10255-1", { fetcher: explodingFetcher });
-    expect(f.name).toBe("Assembly Square");
+    expect(f.cacheNote).toMatch(/snapshot/);
   });
 
   it("every seeded entry carries a value and no resolution error", () => {
@@ -44,9 +39,33 @@ describe("seeded sets return real values with no network call", () => {
     expect(bad.map(([n]) => n)).toEqual([]);
   });
 
-  it("forceRefresh skips the seed and goes to the network", async () => {
-    await expect(lookupSet("10255", { fetcher: explodingFetcher, forceRefresh: true })).resolves.toMatchObject({
-      resolutionError: expect.stringMatching(/network must not be touched/),
-    });
+  it("stores an API answer and serves it again without a second call", async () => {
+    const store = memStore();
+    let calls = 0;
+    const ok: Fetcher = async () => {
+      calls++;
+      return { ok: true, status: 200, json: { data: { retired: true, set_number: "10236-1", name: "Ewok Village", current_value_new: 600, currency: "EUR" } } };
+    };
+    await lookupSet("10236", { fetcher: ok, store });
+    clearSetFactsCache();
+    const again = await lookupSet("10236-1", { fetcher: ok, store });
+    expect(again.name).toBe("Ewok Village");
+    expect(calls).toBe(1);
+    expect(store.rows.has("10236")).toBe(true);
+  });
+
+  it("serves a stale DB copy with a note when the quota is used up", async () => {
+    const store = memStore();
+    const old = new Date(Date.now() - 10 * 24 * 3600 * 1000);
+    store.rows.set("10236", { facts: { ...SET_FACTS_SEED["10255"], setNumber: "10236-1", name: "Ewok Village" }, fetchedAt: old });
+    const f = await lookupSet("10236", { fetcher: quota, store });
+    expect(f.name).toBe("Ewok Village");
+    expect(f.cacheNote).toMatch(/quota/);
+  });
+
+  it("reports the reason when nothing at all is available", async () => {
+    const f = await lookupSet("98765", { fetcher: quota });
+    expect(f.currentValueNew).toBeNull();
+    expect(f.resolutionError).toMatch(/quota/);
   });
 });

@@ -10,6 +10,7 @@ import {
   parseLots,
   parseSales,
 } from "./parse";
+import { settlePlacements } from "@/services/locationService";
 
 type Tx = Prisma.TransactionClient;
 
@@ -161,6 +162,10 @@ export async function runSheetSync(input: {
         if (!locs.has(l.setKey)) locs.set(l.setKey, new Set());
         locs.get(l.setKey)!.add(l.location);
       }
+      // Items whose boxes were scanned to a location in the tool keep that location.
+      const scanned = new Set(
+        (await tx.stockPlacement.findMany({ select: { productVariantId: true }, distinct: ["productVariantId"] })).map((p) => p.productVariantId)
+      );
       const locUpdates: { id: string; loc: string }[] = [];
       for (const [k, set] of locs) {
         if (set.size !== 1) {
@@ -169,7 +174,7 @@ export async function runSheetSync(input: {
         }
         const loc = [...set][0];
         const v = variantBySku.get(sheetSku(k))!;
-        if (v.storageLocation !== loc) locUpdates.push({ id: v.id, loc });
+        if (v.storageLocation !== loc && !scanned.has(v.id)) locUpdates.push({ id: v.id, loc });
       }
       for (const part of chunk(locUpdates, 500)) {
         await tx.$executeRaw`
@@ -321,6 +326,7 @@ export async function runSheetSync(input: {
             "lastUpdated" = NOW()`;
       }
       for (const part of chunk(ledger, 500)) await tx.inventoryTransaction.createMany({ data: part });
+      await settlePlacements(tx, upserts.map((u) => u.v));
 
       // ---- 5b. Remove placeholder Shopify listings invented by the first import script (price = cost x 1.35).
       // Real listings will come from the Shopify connection.

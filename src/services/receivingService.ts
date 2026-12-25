@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { ActorType, InventoryBalance, InventoryTransactionType, Prisma } from "@prisma/client";
 import { DomainError } from "@/services/inventoryService";
+import { normalizeScanCode } from "@/lib/scanCode";
+import { assignAllToLocation, placeReceivedUnits } from "@/services/locationService";
 
 type Tx = Prisma.TransactionClient;
 
@@ -14,11 +16,6 @@ export type ScanResult =
   | { status: "NO_PENDING"; code: string; productName: string }
   | { status: "SHEET_MANAGED"; code: string; productName: string }
   | { status: "UNKNOWN_CODE"; code: string };
-
-/** Normalizes scanner/keyboard input: trims, uppercases, drops whitespace. */
-export function normalizeScanCode(raw: string): string {
-  return (raw || "").replace(/\s+/g, "").toUpperCase();
-}
 
 /**
  * Pending purchase lines (ordered but not yet fully received), oldest purchase first.
@@ -143,8 +140,8 @@ export async function receivePurchaseItem(
     // 4. Optional location
     const location = params.location?.trim();
     if (location) {
-      await tx.productVariant.update({ where: { id: item.productVariantId }, data: { storageLocation: location } });
-      await tx.stockLocation.upsert({ where: { name: location }, update: {}, create: { name: location } });
+      const loc = await tx.stockLocation.upsert({ where: { name: location }, update: {}, create: { name: location } });
+      await placeReceivedUnits(tx, item.productVariantId, loc, qty);
     }
 
     await tx.auditLog.create({
@@ -241,16 +238,21 @@ export async function createLocation(name: string, notes?: string) {
 export async function deleteLocation(id: string) {
   const loc = await prisma.stockLocation.findUnique({ where: { id } });
   if (!loc) return;
-  const inUse = await prisma.productVariant.count({ where: { storageLocation: loc.name } });
+  const inUse = await prisma.productVariant.count({
+    where: { OR: [{ storageLocation: loc.name }, { placements: { some: { locationId: loc.id } } }] },
+  });
   if (inUse > 0) throw new DomainError("VALIDATION_ERROR", `"${loc.name}" is still used by ${inUse} item(s). Move them first.`);
   await prisma.stockLocation.delete({ where: { id } });
 }
 
+/** Manual choice for a whole item: every unit on hand is at this location (or nowhere, when null). */
 export async function setVariantLocation(params: Actor & { productVariantId: string; location: string | null }) {
   const location = params.location?.trim() || null;
   return prisma.$transaction(async (tx) => {
-    const v = await tx.productVariant.update({ where: { id: params.productVariantId }, data: { storageLocation: location } });
-    if (location) await tx.stockLocation.upsert({ where: { name: location }, update: {}, create: { name: location } });
+    const loc = location
+      ? await tx.stockLocation.upsert({ where: { name: location }, update: {}, create: { name: location } })
+      : null;
+    const v = await assignAllToLocation(tx, params.productVariantId, loc);
     await tx.auditLog.create({
       data: {
         actorType: ActorType.USER,

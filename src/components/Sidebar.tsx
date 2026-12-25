@@ -14,6 +14,7 @@ import {
   History,
   ScanBarcode,
   Radar,
+  MapPin,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -32,6 +33,7 @@ export default function Sidebar({ userRole }: SidebarProps) {
         { name: "Purchases", href: "/purchases", icon: ShoppingCart },
         { name: "Receiving", href: "/receiving", icon: ScanBarcode },
         { name: "Inventory", href: "/inventory", icon: Package },
+        { name: "Locations", href: "/locations", icon: MapPin },
       ],
     },
     {

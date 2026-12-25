@@ -7,6 +7,7 @@ import {
   scanBarcodeAction,
   linkBarcodeAndReceiveAction,
 } from "@/app/actions/receivingActions";
+import { beep } from "@/lib/beep";
 
 interface Row {
   id: string;
@@ -30,20 +31,6 @@ interface LogEntry {
   text: string;
   at: string;
   unknownCode?: string;
-}
-
-function beep(ok: boolean) {
-  try {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    const o = ctx.createOscillator();
-    o.frequency.value = ok ? 880 : 220;
-    o.connect(ctx.destination);
-    o.start();
-    o.stop(ctx.currentTime + (ok ? 0.08 : 0.3));
-  } catch {
-    /* audio not available */
-  }
 }
 
 export default function ReceivingClient({
@@ -171,7 +158,7 @@ export default function ReceivingClient({
             </div>
           </div>
           <p className="text-[10px] text-slate-400">
-            USB scanners type the code and press Enter, so no setup is needed. Keep the cursor in the box. Manage locations on the Inventory tab.
+            USB scanners type the code and press Enter, so no setup is needed. Keep the cursor in the box. Manage locations on the Locations tab.
           </p>
 
           {lastUnknown && pending.length > 0 && (

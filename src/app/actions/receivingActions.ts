@@ -15,7 +15,7 @@ import {
 const WRITERS = [UserRole.ADMIN, UserRole.FAMILY_SELLER];
 
 function refresh() {
-  for (const p of ["/purchases", "/receiving", "/inventory", "/"]) revalidatePath(p);
+  for (const p of ["/purchases", "/receiving", "/inventory", "/locations", "/"]) revalidatePath(p);
 }
 
 async function guarded<T>(fn: (actor: { actorId: string; actorName: string }) => Promise<T>) {

@@ -43,6 +43,10 @@ export default async function VariantDetailPage({
       balances: {
         include: { inventoryAccount: true },
       },
+      placements: {
+        include: { location: true },
+        orderBy: { quantity: "desc" },
+      },
       transactions: {
         orderBy: { createdAt: "desc" },
         take: 20,
@@ -122,6 +126,19 @@ export default async function VariantDetailPage({
             </div>
             <p className="text-slate-500 text-xs mt-1.5 font-medium">
               Theme: {variant.product.theme} • SKU: {variant.sku} • EAN: {variant.product.ean || "N/A"}
+            </p>
+            <p className="text-slate-500 text-xs mt-1 font-medium">
+              Location:{" "}
+              {variant.placements.length === 0
+                ? variant.storageLocation || "not set"
+                : variant.placements.map((p, i) => (
+                    <span key={p.id}>
+                      {i > 0 && ", "}
+                      <Link href={`/locations?loc=${encodeURIComponent(p.location.name)}`} className="font-bold text-blue-700 dark:text-blue-400 hover:underline">
+                        {p.location.name} ×{p.quantity}
+                      </Link>
+                    </span>
+                  ))}
             </p>
           </div>
         </div>

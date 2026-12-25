@@ -2,15 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ShoppingCart, ScanBarcode, Package } from "lucide-react";
+import { ShoppingCart, ScanBarcode, Package, MapPin } from "lucide-react";
 
 const TABS = [
   { href: "/purchases", label: "1. Purchases", hint: "Ordered / bought", icon: ShoppingCart },
   { href: "/receiving", label: "2. Receiving", hint: "Arrived → into stock", icon: ScanBarcode },
   { href: "/inventory", label: "3. Inventory", hint: "Stock on hand", icon: Package },
+  { href: "/locations", label: "4. Locations", hint: "Where every box is", icon: MapPin },
 ];
 
-/** Shared navigation for the Purchases → Receiving → Inventory stock flow. */
+/** Shared navigation for the Purchases → Receiving → Inventory → Locations stock flow. */
 export default function StockTabs({ pendingCount }: { pendingCount?: number }) {
   const pathname = usePathname();
   return (

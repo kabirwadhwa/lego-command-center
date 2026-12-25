@@ -6,6 +6,7 @@ import { Prisma } from "@prisma/client";
 import StockTabs from "@/components/StockTabs";
 import { after } from "next/server";
 import { maybeAutoSync } from "@/services/sheetSync/autoSync";
+import { summarizeByLocation } from "@/lib/locationSummary";
 import { LocationManager, LocationSelect } from "@/components/LocationControls";
 import {
   ArrowUpDown,
@@ -60,9 +61,16 @@ export default async function InventoryPage({
 
   // Location filter ("__none" = no location set)
   if (location === "__none") {
-    whereClause.storageLocation = null;
+    // Items without any location, plus items with some boxes still to put away
+    const partlyPlaced = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT p."productVariantId" AS id
+      FROM (SELECT "productVariantId", SUM("quantity") AS placed FROM "StockPlacement" GROUP BY 1) p
+      JOIN (SELECT "productVariantId", SUM("quantity") AS units FROM "InventoryBalance" GROUP BY 1) b USING ("productVariantId")
+      WHERE b.units > p.placed
+    `;
+    whereClause.AND = [{ OR: [{ storageLocation: null }, { id: { in: partlyPlaced.map((r) => r.id) } }] }];
   } else if (location) {
-    whereClause.storageLocation = location;
+    whereClause.AND = [{ OR: [{ storageLocation: location }, { placements: { some: { location: { name: location } } } }] }];
   }
 
   // Filter types
@@ -124,6 +132,10 @@ export default async function InventoryPage({
       balances: {
         include: { inventoryAccount: true },
       },
+      placements: {
+        include: { location: true },
+        orderBy: { quantity: "desc" },
+      },
       alerts: {
         where: { resolved: false },
       },
@@ -142,33 +154,22 @@ export default async function InventoryPage({
   });
 
   // Stock by location, split Company / Personal
-  const [locationRows, locationList, incoming] = await Promise.all([
-    prisma.$queryRaw<{ loc: string | null; type: string; units: bigint }[]>`
-      SELECT v."storageLocation" AS loc, a."type"::text AS type, SUM(b."quantity")::bigint AS units
-      FROM "InventoryBalance" b
-      JOIN "ProductVariant" v ON v."id" = b."productVariantId"
-      JOIN "InventoryAccount" a ON a."id" = b."inventoryAccountId"
-      WHERE b."quantity" > 0 AND v."status" = 'ACTIVE'
-      GROUP BY v."storageLocation", a."type"
-    `,
+  const [stockedVariants, locationList, incoming] = await Promise.all([
+    prisma.productVariant.findMany({
+      where: { status: "ACTIVE", balances: { some: { quantity: { gt: 0 } } } },
+      select: {
+        storageLocation: true,
+        balances: { select: { quantity: true, inventoryAccount: { select: { type: true } } } },
+        placements: { select: { quantity: true, location: { select: { name: true } } } },
+      },
+    }),
     prisma.stockLocation.findMany({ orderBy: { name: "asc" } }),
     prisma.purchaseItem.findMany({
       where: { purchase: { status: { in: ["PENDING", "PARTIALLY_RECEIVED"] } } },
       select: { quantity: true, receivedQuantity: true },
     }),
   ]);
-  const byLocation = new Map<string, { company: number; personal: number }>();
-  for (const r of locationRows) {
-    const key = r.loc ?? "__none";
-    const cur = byLocation.get(key) ?? { company: 0, personal: 0 };
-    if (r.type === "PERSONAL") cur.personal += Number(r.units);
-    else cur.company += Number(r.units);
-    byLocation.set(key, cur);
-  }
-  const totals = [...byLocation.values()].reduce(
-    (t, x) => ({ company: t.company + x.company, personal: t.personal + x.personal }),
-    { company: 0, personal: 0 }
-  );
+  const { byLocation, totals } = summarizeByLocation(stockedVariants);
   const incomingUnits = incoming.reduce((n, i) => n + Math.max(0, i.quantity - i.receivedQuantity), 0);
   const locationNames = locationList.map((l) => l.name);
   const canEdit = user.role !== "VIEWER";
@@ -329,6 +330,7 @@ export default async function InventoryPage({
               {label}
               <span className="ml-1.5 opacity-70">
                 C {counts?.company ?? 0} · P {counts?.personal ?? 0}
+                {counts?.mixed ? ` · C/P ${counts.mixed}` : ""}
               </span>
             </Link>
           );
@@ -342,7 +344,7 @@ export default async function InventoryPage({
             canEdit={canEdit}
             locations={locationList.map((l) => {
               const c = byLocation.get(l.name);
-              return { id: l.id, name: l.name, notes: l.notes, units: (c?.company ?? 0) + (c?.personal ?? 0) };
+              return { id: l.id, name: l.name, notes: l.notes, units: (c?.company ?? 0) + (c?.personal ?? 0) + (c?.mixed ?? 0) };
             })}
           />
         </div>
@@ -463,7 +465,22 @@ export default async function InventoryPage({
                       </span>
                     </td>
                     <td className="py-4 px-4">
-                      <LocationSelect variantId={v.id} current={v.storageLocation} locations={locationNames} canEdit={canEdit} />
+                      {v.placements.length > 0 ? (
+                        <div className="space-y-1 whitespace-nowrap">
+                          {v.placements.map((p) => (
+                            <Link key={p.id} href={`/locations?loc=${encodeURIComponent(p.location.name)}`} className="block font-bold text-blue-700 dark:text-blue-400 hover:underline">
+                              {p.location.name} ×{p.quantity}
+                            </Link>
+                          ))}
+                          {totQty > v.placements.reduce((n, p) => n + p.quantity, 0) && (
+                            <span className="block text-[10px] text-amber-700 dark:text-amber-400">
+                              {totQty - v.placements.reduce((n, p) => n + p.quantity, 0)} without a place
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <LocationSelect variantId={v.id} current={v.storageLocation} locations={locationNames} canEdit={canEdit} />
+                      )}
                     </td>
                     <td className="py-4 px-4 text-center text-slate-900 dark:text-slate-100 font-bold">
                       {compQty}

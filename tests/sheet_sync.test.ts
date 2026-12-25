@@ -1,5 +1,6 @@
 import { prisma, pool } from "@/lib/prisma";
 import { parseNumber, parseDate, normaliseSetNumber, parseLots } from "@/services/sheetSync/parse";
+import { putAway } from "@/services/locationService";
 import { runSheetSync, sheetSku } from "@/services/sheetSync/applySync";
 import { parseCsv, toCsvUrl, extractSpreadsheetId } from "@/services/sheetSync/sources";
 
@@ -115,5 +116,20 @@ describe("runSheetSync", () => {
     expect(await qty("77771", "COMPANY")).toBe(0);
     const ledger = await prisma.inventoryTransaction.findMany({ where: { productVariant: { sku: sheetSku("77771") } } });
     expect(ledger.reduce((a, t) => a + t.quantity, 0)).toBe(0);
+  });
+
+  test("a location scanned in the tool wins over the sheet, and sold-out items leave it", async () => {
+    await runSheetSync({ lots: lots(base), source: "test", zeroMissing: false, ...actor });
+    const v = await prisma.productVariant.findUniqueOrThrow({ where: { sku: sheetSku("77771") } });
+    const loc = await prisma.stockLocation.upsert({ where: { name: "Shelf T2" }, update: {}, create: { name: "Shelf T2" } });
+    await putAway({ ...actor, productVariantId: v.id, locationId: loc.id, quantity: 4 });
+
+    await runSheetSync({ lots: lots(base), source: "test", zeroMissing: false, ...actor });
+    expect((await prisma.productVariant.findUniqueOrThrow({ where: { id: v.id } })).storageLocation).toBe("Shelf T2");
+
+    const soldOut = base.map((r) => (r[1] === 77771 ? [...r.slice(0, 11), "SOLD", ...r.slice(12)] : r));
+    await runSheetSync({ lots: lots(soldOut), source: "test", zeroMissing: false, ...actor });
+    expect(await prisma.stockPlacement.count({ where: { productVariantId: v.id } })).toBe(0);
+    await prisma.stockLocation.delete({ where: { id: loc.id } });
   });
 });

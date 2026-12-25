@@ -180,6 +180,7 @@ model ProductVariant {
   recommendations PriceRecommendation[]
   alerts          Alert[]
   syncJobs        SyncJob[]
+  placements      StockPlacement[]
 }
 
 // Relational Account Entity (Vervliet Enterprises or Stock X)
@@ -328,13 +329,36 @@ model SheetSync {
   updatedAt       DateTime  @updatedAt
 }
 
-// Manually managed list of physical stock locations (shelf, room, warehouse...).
-// The chosen name is stored on ProductVariant.storageLocation.
+// Physical stock locations (rack, cabinet, floor zone...). `name` is also the barcode on the label.
+// Added by hand or imported from the location master workbook.
 model StockLocation {
-  id        String   @id @default(uuid())
-  name      String   @unique
-  notes     String?
-  createdAt DateTime @default(now())
+  id          String   @id @default(uuid())
+  name        String   @unique
+  floor       String?
+  room        String?
+  storageType String? // e.g. "Rack", "Cabinet", "Floor zone"
+  kind        String? // FIXED | TEMPORARY | EXCEPTIONAL
+  description String?
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  placements StockPlacement[]
+}
+
+// How many units of a variant physically sit at a location. Never changes stock totals:
+// units on hand (InventoryBalance) minus units placed = units still to put away.
+// ProductVariant.storageLocation mirrors the location holding the most units.
+model StockPlacement {
+  id               String         @id @default(uuid())
+  productVariantId String
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id], onDelete: Cascade)
+  locationId       String
+  location         StockLocation  @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  quantity         Int
+  updatedAt        DateTime       @updatedAt
+
+  @@unique([productVariantId, locationId])
+  @@index([locationId])
 }
 
 // Generic Webhook & Marketplace Incoming Event Store (Idempotency)

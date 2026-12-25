@@ -30,6 +30,7 @@ describe("Purchases -> Receiving -> Inventory flow", () => {
     await prisma.inventoryBalance.deleteMany({ where: { productVariantId: variantId } });
     await prisma.productVariant.update({ where: { id: variantId }, data: { storageLocation: null } });
     await prisma.product.update({ where: { id: productId }, data: { ean: null } });
+    await prisma.stockPlacement.deleteMany({ where: { productVariantId: variantId } });
     await prisma.stockLocation.deleteMany({ where: { name: { startsWith: "TEST-LOC" } } });
   }
 

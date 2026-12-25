@@ -10,15 +10,10 @@ import {
   InventoryTransaction,
 } from "@prisma/client";
 
-// Custom typed domain errors
-export class DomainError extends Error {
-  code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = "DomainError";
-    this.code = code;
-  }
-}
+import { DomainError } from "@/lib/domainError";
+import { settlePlacements } from "@/services/locationService";
+
+export { DomainError };
 
 export interface PurchaseItemInput {
   productVariantId: string;
@@ -355,6 +350,9 @@ export class InventoryService {
         });
       }
 
+      // Sold units also leave their storage location
+      await settlePlacements(tx, items.map((i) => i.productVariantId));
+
       // 3. Create the commercial Sale and SaleItem records
       const netRevenue = marketplaceFees !== null 
         ? grossRevenue - marketplaceFees - shippingCost - discount 
@@ -676,6 +674,8 @@ export class InventoryService {
           notes: notes || `Manual stock adjustment: ${type}`,
         },
       });
+
+      if (quantityChange < 0) await settlePlacements(tx, [productVariantId]);
 
       // 3. Create Audit Log entry
       await tx.auditLog.create({

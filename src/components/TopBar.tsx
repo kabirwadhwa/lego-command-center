@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Search, Plus, Bell, ChevronDown } from "lucide-react";
+import { Search, Plus, Bell, ChevronDown, Smartphone } from "lucide-react";
 import RoleSwitcher from "./RoleSwitcher";
 import Link from "next/link";
 
@@ -116,6 +116,17 @@ export default function TopBar({ currentUser, showRoleSwitcher }: TopBarProps) {
               </>
             )}
           </div>
+        )}
+
+        {currentUser?.role !== "VIEWER" && (
+          <Link
+            href="/phone"
+            aria-label="Phone notifications"
+            title="Phone notifications"
+            className="p-2 text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 rounded-lg transition-all"
+          >
+            <Smartphone className="w-4 h-4" />
+          </Link>
         )}
 
         {/* Notifications Icon Button */}

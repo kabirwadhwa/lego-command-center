@@ -22,19 +22,23 @@ export async function POST(request: Request) {
     let action = "";
     let password = "";
     let userId = "";
+    let next = "";
 
     if (contentType.includes("application/x-www-form-urlencoded") || contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
       action = formData.get("action") as string;
       password = formData.get("password") as string;
       userId = formData.get("userId") as string;
+      next = (formData.get("next") as string) ?? "";
     } else {
       const body = await request.json();
       action = body.action;
       password = body.password;
       userId = body.userId;
+      next = body.next ?? "";
     }
 
+    const toPhone = next === "/phone";
     const appMode = getAppMode();
     if (appMode === "production") {
       return NextResponse.redirect(getRedirectUrl("/login?error=forbidden_in_production", request));
@@ -59,7 +63,7 @@ export async function POST(request: Request) {
         maxAge: 60 * 60 * 24, // 24 hours
       });
 
-      return NextResponse.redirect(getRedirectUrl("/login", request));
+      return NextResponse.redirect(getRedirectUrl(toPhone ? "/login?next=/phone" : "/login", request));
     }
 
     if (action === "login-profile") {
@@ -93,7 +97,7 @@ export async function POST(request: Request) {
         maxAge: 60 * 60 * 24 * 7, // 1 week
       });
 
-      return NextResponse.redirect(getRedirectUrl("/", request));
+      return NextResponse.redirect(getRedirectUrl(toPhone ? "/phone" : "/", request));
     }
 
     if (action === "logout") {

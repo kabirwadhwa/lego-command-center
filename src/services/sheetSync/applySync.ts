@@ -11,6 +11,7 @@ import {
   parseSales,
 } from "./parse";
 import { settlePlacements } from "@/services/locationService";
+import { rebuildCatawikiSales } from "@/services/catawiki/catawikiSales";
 
 type Tx = Prisma.TransactionClient;
 
@@ -441,6 +442,9 @@ export async function runSheetSync(input: {
     },
     { timeout: 300_000, maxWait: 20_000 }
   );
+
+  // Lots and sheet sales were just rebuilt: link the Catawiki sales to them again.
+  await rebuildCatawikiSales().catch((err) => console.error("[catawiki] relink after sheet sync failed:", err));
 
   summary.durationMs = Date.now() - started;
   await prisma.sheetSync.upsert({

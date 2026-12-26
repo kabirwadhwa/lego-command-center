@@ -10,6 +10,7 @@ import {
   Package,
 } from "lucide-react";
 import Link from "next/link";
+import { loadSales, summarise } from "@/services/performance/salesPerformance";
 
 export default async function DashboardPage() {
   const user = await getCurrentUser();
@@ -44,16 +45,9 @@ export default async function DashboardPage() {
 
   // 4. Fetch Sales Metrics (This Month)
   const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-  const salesThisMonth = await prisma.sale.findMany({
-    where: { saleDate: { gte: startOfMonth } },
-    include: { items: true }
-  });
-
-  const revenueThisMonth = salesThisMonth.reduce((sum, sale) => sum + Number(sale.grossRevenue), 0);
-  const costOfGoodsSold = salesThisMonth.reduce((sum, sale) => {
-    return sum + sale.items.reduce((s, item) => s + (item.quantity * Number(item.unitCostAtSale)), 0);
-  }, 0);
-  const profitThisMonth = revenueThisMonth - costOfGoodsSold;
+  const salesThisMonth = summarise(await loadSales({ from: startOfMonth })).total;
+  const revenueThisMonth = salesThisMonth.value;
+  const profitThisMonth = salesThisMonth.profit;
 
   // 5. Fetch Operational Notifications (Alerts & Mismatches)
   const activeAlerts = await prisma.alert.findMany({
@@ -65,6 +59,7 @@ export default async function DashboardPage() {
 
   // 6. Fetch Recent Sales
   const recentSales = await prisma.sale.findMany({
+    where: { duplicateOf: null },
     take: 5,
     orderBy: { saleDate: "desc" },
     include: { items: { include: { productVariant: { include: { product: true } } } } }
@@ -166,7 +161,7 @@ export default async function DashboardPage() {
               {fmt(revenueThisMonth)}
             </span>
             <p className="text-[10px] text-emerald-500 mt-1 font-semibold flex items-center gap-1">
-              Est. Profit: {fmt(profitThisMonth)}
+              Profit before VAT, where the cost is known: {fmt(profitThisMonth)}
             </p>
           </div>
         </div>
@@ -197,7 +192,7 @@ export default async function DashboardPage() {
                   <div key={sale.id} className="px-6 py-4 flex items-center justify-between text-xs font-semibold">
                     <div className="flex flex-col min-w-0 pr-4">
                       <span className="text-slate-800 dark:text-slate-200 font-bold truncate">
-                        {sale.items.map(item => item.productVariant.product.name).join(", ") || "Manual Sale"}
+                        {sale.items.map(item => item.productVariant.product.name).join(", ") || sale.notes || "Manual Sale"}
                       </span>
                       <span className="text-[10px] text-slate-400 mt-1 font-semibold uppercase tracking-wide">
                         {sale.marketplaceId || "OFFLINE"} • Order Reference: {sale.externalOrderId || "N/A"}

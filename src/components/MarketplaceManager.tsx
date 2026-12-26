@@ -152,7 +152,7 @@ export default function MarketplaceManager({ initialMarketplaces }: MarketplaceM
     if (id === MarketplaceType.BOL) {
       return ["Orders (Sync/Import)", "Inventory Sync", "Real pricing lookup"];
     }
-    return ["Auction Listings lookup", "Bid tracking", "Past sold pricing feed"];
+    return ["Orders, fees and payouts from the Orders file", "Phone notification of what changed"];
   };
 
   return (
@@ -234,6 +234,14 @@ export default function MarketplaceManager({ initialMarketplaces }: MarketplaceM
                             Reconcile Inventory
                           </Link>
                         </>
+                      )}
+                      {m.id === MarketplaceType.CATAWIKI && (
+                        <Link
+                          href="/marketplaces/catawiki"
+                          className="w-full py-2 px-4 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-xs rounded-lg transition-colors shadow-md shadow-blue-500/10 text-center block"
+                        >
+                          Upload orders
+                        </Link>
                       )}
                       <button
                         onClick={() => startEditing(m)}
@@ -335,7 +343,7 @@ export default function MarketplaceManager({ initialMarketplaces }: MarketplaceM
 
                         {m.id === MarketplaceType.CATAWIKI && (
                           <p className="text-xs text-amber-400 font-medium">
-                            Catawiki real connection settings are not available. Use DEMO mode to simulate listings.
+                            Catawiki needs no connection settings. Use Upload orders on the card.
                           </p>
                         )}
                       </div>

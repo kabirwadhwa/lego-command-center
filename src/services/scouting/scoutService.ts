@@ -78,7 +78,7 @@ export async function demandFor(setNumber: string): Promise<DemandContext & { av
       select: { quantity: true, receivedQuantity: true },
     }),
     prisma.saleItem.findMany({
-      where: { productVariant: { product: { setNumber: base } }, sale: { saleDate: { gte: since }, status: "COMPLETED" } },
+      where: { productVariant: { product: { setNumber: base } }, sale: { saleDate: { gte: since }, status: "COMPLETED", duplicateOf: null } },
       select: { quantity: true, lineRevenue: true },
     }),
   ]);

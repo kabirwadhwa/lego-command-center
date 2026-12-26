@@ -271,6 +271,7 @@ model Sale {
   discount        Decimal          @db.Decimal(12, 2) @default(0.00)
   netRevenue      Decimal?         @db.Decimal(12, 2)
   notes           String?
+  duplicateOf     String?          // Same sale as this order of a marketplace file: not counted in totals
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
@@ -291,6 +292,44 @@ model SaleItem {
   unitSalePrice      Decimal          @db.Decimal(12, 2)
   unitCostAtSale     Decimal?         @db.Decimal(12, 2)
   lineRevenue        Decimal          @db.Decimal(12, 2)
+}
+
+// One row per object sold on Catawiki, from the seller's Orders export.
+// Buyer details in that file are never sent to the server.
+model CatawikiObject {
+  objectNumber       String    @id
+  title              String
+  auction            String?
+  auctionEnd         DateTime
+  orderNumber        String?   // Only once the buyer has paid
+  orderDate          DateTime?
+  status             String    // see CatawikiStatus in services/catawiki/ordersFile.ts
+  cancellationReason String?
+  country            String?
+  bid                Decimal   @db.Decimal(12, 2)
+  shipping           Decimal   @db.Decimal(12, 2)
+  commission         Decimal?  @db.Decimal(12, 2)
+  payout             Decimal?  @db.Decimal(12, 2)
+  payoutPlanned      DateTime?
+  payoutDate         DateTime?
+  paidOut            Boolean   @default(false)
+  manualSets         String?   // Set numbers typed by a person: "75192" or "60404, 60386"
+  firstSeenAt        DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([status])
+}
+
+model CatawikiImport {
+  id         String    @id @default(uuid())
+  fileName   String
+  exportedAt DateTime?
+  periodFrom DateTime
+  periodTo   DateTime
+  objects    Int
+  changes    Json
+  actorName  String
+  createdAt  DateTime  @default(now())
 }
 
 // Commercial Purchase Records
@@ -599,7 +638,7 @@ model ShopifyStoreVariant {
 
 // Last run of an integration sync.
 model IntegrationSync {
-  id              String    @id // "shopify" | "bol"
+  id              String    @id // "shopify"
   lastSyncAt      DateTime?
   lastStatus      String?
   lastSummaryJson String?

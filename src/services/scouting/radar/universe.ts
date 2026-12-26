@@ -159,7 +159,7 @@ async function collectCandidates(): Promise<Map<string, { sources: Set<string>; 
     prisma.product.findMany({ select: { setNumber: true, name: true, theme: true } }),
     prisma.shopifyStoreVariant.findMany({ where: { setNumber: { not: null } }, select: { setNumber: true } }),
     prisma.saleItem.findMany({
-      where: { sale: { saleDate: { gte: since }, status: "COMPLETED" } },
+      where: { sale: { saleDate: { gte: since }, status: "COMPLETED", duplicateOf: null } },
       select: { quantity: true, productVariant: { select: { product: { select: { setNumber: true } } } } },
     }),
     prisma.inventoryBalance.findMany({

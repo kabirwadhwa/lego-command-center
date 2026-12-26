@@ -48,7 +48,7 @@ export default function Sidebar({ userRole }: SidebarProps) {
       title: "Overview",
       items: [
         { name: "Dashboard", href: "/", icon: LayoutDashboard },
-        { name: "Analytics", href: "/analytics", icon: BarChart3 },
+        { name: "Sales performance", href: "/analytics", icon: BarChart3 },
         { name: "Alerts", href: "/alerts", icon: AlertTriangle },
         { name: "Audit Logs", href: "/audit-logs", icon: History },
       ],

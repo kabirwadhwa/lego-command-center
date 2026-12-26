@@ -16,7 +16,7 @@ export default async function PhonePage() {
   const [publicKey, sales] = await Promise.all([
     getPushPublicKey(),
     prisma.sale.findMany({
-      where: { marketplaceId: { not: null } },
+      where: { marketplaceId: { not: null }, duplicateOf: null },
       orderBy: { saleDate: "desc" },
       take: 20,
       select: {
@@ -59,7 +59,7 @@ export default async function PhonePage() {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{name}</p>
                     <p className="text-sm text-slate-600 dark:text-slate-400">
-                      {s.marketplaceId === "BOL" ? "bol" : `${s.marketplaceId![0]}${s.marketplaceId!.slice(1).toLowerCase()}`} · {when.format(s.saleDate)}
+                      {`${s.marketplaceId![0]}${s.marketplaceId!.slice(1).toLowerCase()}`} · {when.format(s.saleDate)}
                       {s.items.length > 1 ? ` · ${s.items.length} products` : ""}
                       {s.status === "CANCELLED" ? " · cancelled" : ""}
                     </p>

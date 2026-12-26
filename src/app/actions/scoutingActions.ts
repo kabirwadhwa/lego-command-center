@@ -192,7 +192,7 @@ export async function createDemoRuleAction() {
   const since = new Date(Date.now() - 90 * 24 * 3600 * 1000);
   const top = await prisma.saleItem.groupBy({
     by: ["productVariantId"],
-    where: { sale: { saleDate: { gte: since }, status: "COMPLETED" } },
+    where: { sale: { saleDate: { gte: since }, status: "COMPLETED", duplicateOf: null } },
     _sum: { quantity: true },
     orderBy: { _sum: { quantity: "desc" } },
     take: 5,

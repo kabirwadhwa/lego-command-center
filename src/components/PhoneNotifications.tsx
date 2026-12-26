@@ -86,7 +86,7 @@ export default function PhoneNotifications({ publicKey }: { publicKey: string })
     install: "First add this page to your Home Screen: tap Share, then Add to Home Screen. Open it from there and turn on notifications.",
     unsupported: "This browser cannot show notifications.",
     blocked: "Notifications are blocked for this app. Allow them in your phone's settings, then open this page again.",
-    off: "Get a message when an order comes in, a customer wants to cancel or a parcel is delivered.",
+    off: "Get a message with what changed after each Catawiki upload: orders to ship, deliveries and buyers who did not pay.",
     on: "Notifications are on for this phone.",
   };
   const button = "min-h-11 rounded-lg px-4 text-sm font-semibold disabled:opacity-50";

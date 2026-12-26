@@ -1,5 +1,4 @@
 import { SyncStatus } from "@prisma/client";
-import { BolClient, orderTotals } from "./bolClient";
 import { MarketplaceAdapter, MarketplaceOrder, MarketplaceListing, MarketplacePriceObservation, MarketplaceCapabilities } from "./types";
 
 export class BolAdapter implements MarketplaceAdapter {
@@ -39,28 +38,7 @@ export class BolAdapter implements MarketplaceAdapter {
       throw new Error("NOT_CONFIGURED: Bol credentials are missing.");
     }
 
-    const client = new BolClient(this.credentials.clientId, this.credentials.clientSecret);
-    const orders: MarketplaceOrder[] = [];
-    for (const { orderId } of await client.listOrders()) {
-      const order = await client.getOrder(orderId);
-      if (!order) continue;
-      const { gross, fees } = orderTotals(order);
-      orders.push({
-        externalOrderId: orderId,
-        orderDate: new Date(order.orderPlacedDateTime),
-        items: order.orderItems.map((i) => ({
-          sku: i.offer?.reference ?? i.product?.ean ?? "",
-          quantity: i.quantity,
-          unitSalePrice: i.unitPrice ?? 0,
-        })),
-        grossRevenue: gross,
-        marketplaceFees: fees,
-        shippingRevenue: 0,
-        discount: 0,
-        netRevenue: fees === null ? null : gross - fees,
-      });
-    }
-    return orders;
+    throw new Error("NOT_SUPPORTED");
   }
 
   async getOrder(externalOrderId: string): Promise<MarketplaceOrder | null> {
@@ -74,8 +52,11 @@ export class BolAdapter implements MarketplaceAdapter {
       return { success: true, status: "SUCCESS" };
     }
 
-    // The bol connection only reads for now.
-    return { success: false, status: "FAILED", error: "NOT_SUPPORTED" };
+    if (!this.credentials?.clientId || !this.credentials?.clientSecret) {
+      return { success: false, status: "FAILED", error: "NOT_CONFIGURED" };
+    }
+
+    throw new Error("NOT_SUPPORTED");
   }
 
   async getListing(externalListingId: string): Promise<MarketplaceListing | null> {
@@ -139,8 +120,8 @@ export class BolAdapter implements MarketplaceAdapter {
 
     return {
       orders: hasCreds ? "AVAILABLE" : "NOT_CONFIGURED",
-      inventorySync: "NOT_SUPPORTED",
-      pricing: "NOT_SUPPORTED",
+      inventorySync: hasCreds ? "AVAILABLE" : "NOT_CONFIGURED",
+      pricing: hasCreds ? "AVAILABLE" : "NOT_CONFIGURED",
       webhooks: "NOT_SUPPORTED",
     };
   }
@@ -154,11 +135,26 @@ export class BolAdapter implements MarketplaceAdapter {
       return { success: false, error: "NOT_CONFIGURED: Bol credentials are missing." };
     }
 
+    const url = "https://login.bol.com/token?grant_type=client_credentials";
+    const credentialsBase64 = Buffer.from(`${this.credentials.clientId}:${this.credentials.clientSecret}`).toString("base64");
+
     try {
-      await new BolClient(this.credentials.clientId, this.credentials.clientSecret).authenticate();
-      return { success: true };
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Authorization": `Basic ${credentialsBase64}`,
+          "Accept": "application/json",
+        },
+      });
+
+      if (response.ok) {
+        return { success: true };
+      } else {
+        return { success: false, error: `Bol login returned status: ${response.status} ${response.statusText}` };
+      }
     } catch (e) {
-      return { success: false, error: e instanceof Error ? e.message : "Network error connecting to bol." };
+      const msg = e instanceof Error ? e.message : "Network error connecting to Bol.";
+      return { success: false, error: msg };
     }
   }
 }

@@ -60,7 +60,7 @@ interface Matcher {
   match(sku: string | null, barcode: string | null, title: string): { variantId: string | null; setNumber: string | null };
 }
 
-export async function buildMatcher(): Promise<Matcher> {
+async function buildMatcher(): Promise<Matcher> {
   const variants = await prisma.productVariant.findMany({
     select: { id: true, sku: true, product: { select: { setNumber: true, ean: true } } },
   });

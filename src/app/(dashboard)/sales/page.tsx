@@ -4,15 +4,23 @@ import { redirect } from "next/navigation";
 import { Calendar } from "lucide-react";
 import Link from "next/link";
 
-export default async function SalesPage() {
+const PER_PAGE = 50;
+
+export default async function SalesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
   }
 
   // 1. Fetch sales logs sorted by date desc
+  const count = await prisma.sale.count({ where: { duplicateOf: null } });
+  const pages = Math.max(1, Math.ceil(count / PER_PAGE));
+  const page = Math.min(pages, Math.max(1, Math.floor(Number((await searchParams).page)) || 1));
   const sales = await prisma.sale.findMany({
-    orderBy: { saleDate: "desc" },
+    where: { duplicateOf: null },
+    orderBy: [{ saleDate: "desc" }, { id: "asc" }],
+    skip: (page - 1) * PER_PAGE,
+    take: PER_PAGE,
     include: {
       items: {
         include: {
@@ -65,7 +73,7 @@ export default async function SalesPage() {
             </div>
           ) : (
             sales.map((sale) => {
-              const hasUnknownCost = sale.items.some(item => item.unitCostAtSale === null);
+              const hasUnknownCost = sale.items.length === 0 || sale.items.some(item => item.unitCostAtSale === null);
               const cogs = hasUnknownCost 
                 ? null 
                 : sale.items.reduce((sum, item) => sum + item.quantity * Number(item.unitCostAtSale), 0);
@@ -74,8 +82,10 @@ export default async function SalesPage() {
               const fees = sale.marketplaceFees !== null ? Number(sale.marketplaceFees) : null;
               const shippingCost = Number(sale.shippingCost);
               const netRevenueVal = sale.netRevenue !== null ? Number(sale.netRevenue) : null;
-              const profit = (netRevenueVal === null || cogs === null) ? null : netRevenueVal - cogs;
-              const margin = (profit === null || gross === 0) ? null : (profit / gross) * 100;
+              // Same as Sales performance: shipping paid by the buyer covers the shipping, it is not profit.
+              const shippingCharged = Number(sale.shippingRevenue);
+              const profit = (netRevenueVal === null || cogs === null) ? null : netRevenueVal - (shippingCost > 0 ? 0 : shippingCharged) - cogs;
+              const margin = (profit === null || gross <= shippingCharged) ? null : (profit / (gross - shippingCharged)) * 100;
 
               return (
                 <div key={sale.id} className="p-6 space-y-4">
@@ -107,7 +117,7 @@ export default async function SalesPage() {
                         Gross: {fmt(gross)}
                       </span>
                       <span className="text-[10px] text-slate-500 font-semibold mt-1 block">
-                        Net Settlement: {fmt(Number(sale.netRevenue))}
+                        Net Settlement: {netRevenueVal === null ? "Unknown" : fmt(netRevenueVal)}
                       </span>
                     </div>
                   </div>
@@ -121,7 +131,7 @@ export default async function SalesPage() {
                             {item.productVariant.product.setNumber} - {item.productVariant.product.name} ({item.productVariant.condition.replace("_", " ")})
                           </span>
                           <span className="text-[9px] text-slate-400 font-medium block mt-0.5">
-                            SKU: {item.productVariant.sku} • Cost Basis at Sale: {fmt(Number(item.unitCostAtSale))} • Account: {item.inventoryAccount.name}
+                            SKU: {item.productVariant.sku} • Cost Basis at Sale: {item.unitCostAtSale === null ? "Unknown" : fmt(Number(item.unitCostAtSale))} • Account: {item.inventoryAccount.name}
                           </span>
                         </div>
                         <div className="text-right shrink-0 text-slate-900 dark:text-white font-bold">
@@ -143,7 +153,9 @@ export default async function SalesPage() {
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-slate-400">Margin:</span>
-                        {profit === null ? (
+                        {sale.status !== "COMPLETED" ? (
+                          <span className="font-medium normal-case">Not counted</span>
+                        ) : profit === null ? (
                           <span className="text-amber-500 font-medium normal-case">
                             {hasUnknownCost ? "Profit unavailable — acquisition cost missing" : "Profit unavailable — fees unknown"}
                           </span>
@@ -166,6 +178,13 @@ export default async function SalesPage() {
             })
           )}
         </div>
+        {pages > 1 && (
+          <nav aria-label="Pages" className="flex items-center justify-between border-t border-slate-100 px-6 py-4 text-sm font-semibold dark:border-slate-800">
+            {page > 1 ? <Link href={`/sales?page=${page - 1}`} className="text-blue-600 dark:text-blue-400">Newer</Link> : <span />}
+            <span className="font-medium text-slate-600 dark:text-slate-400">Page {page} of {pages}, {count} sales</span>
+            {page < pages ? <Link href={`/sales?page=${page + 1}`} className="text-blue-600 dark:text-blue-400">Older</Link> : <span />}
+          </nav>
+        )}
       </div>
     </div>
   );

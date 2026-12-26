@@ -3,7 +3,6 @@ import prisma from "@/lib/prisma";
 import { MarketplaceAdapter } from "./types";
 import { ShopifyAdapter } from "./shopify";
 import { BolAdapter } from "./bol";
-import { bolEnvConfigured } from "./bolClient";
 import { CatawikiAdapter } from "./catawiki";
 
 /** Store domain plus either a static token or client ID + secret in the environment. */
@@ -45,14 +44,13 @@ export class MarketplaceFactory {
       const webhookSecret = process.env.SHOPIFY_WEBHOOK_SECRET || process.env.SHOPIFY_CLIENT_SECRET;
       if (webhookSecret) mergedCreds.webhookSecret = webhookSecret;
     } else if (type === MarketplaceType.BOL) {
-      if (process.env.BOL_CLIENT_ID) mergedCreds.clientId = process.env.BOL_CLIENT_ID.trim();
-      if (process.env.BOL_CLIENT_SECRET) mergedCreds.clientSecret = process.env.BOL_CLIENT_SECRET.trim();
+      if (process.env.BOL_CLIENT_SECRET) mergedCreds.clientSecret = process.env.BOL_CLIENT_SECRET;
     }
 
     // Real credentials in the environment mean the store is live: use REAL mode
     // without needing a toggle in the UI.
     const effectiveMode =
-      (type === MarketplaceType.SHOPIFY && shopifyEnvConfigured()) || (type === MarketplaceType.BOL && bolEnvConfigured()) ? "REAL" : mode;
+      type === MarketplaceType.SHOPIFY && shopifyEnvConfigured() ? "REAL" : mode;
 
     const credentialsJson = JSON.stringify(mergedCreds);
 
@@ -60,7 +58,7 @@ export class MarketplaceFactory {
       case MarketplaceType.SHOPIFY:
         return new ShopifyAdapter(effectiveMode, credentialsJson);
       case MarketplaceType.BOL:
-        return new BolAdapter(effectiveMode, credentialsJson);
+        return new BolAdapter(mode, credentialsJson);
       case MarketplaceType.CATAWIKI:
         return new CatawikiAdapter(mode, credentialsJson);
       default:

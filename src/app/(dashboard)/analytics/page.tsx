@@ -1,342 +1,355 @@
-import prisma from "@/lib/prisma";
-import { getCurrentUser } from "@/lib/auth";
+import Link from "next/link";
 import { redirect } from "next/navigation";
-import { BarChart3, TrendingUp, PieChart, Info, Package } from "lucide-react";
+import { getCurrentUser } from "@/lib/auth";
+import SalesByMonthChart, { ChartSeries } from "@/components/SalesByMonthChart";
+import { DAY, loadCatawikiChecks, loadSales, loadStock, summarise } from "@/services/performance/salesPerformance";
 
-export default async function AnalyticsPage() {
+export const dynamic = "force-dynamic";
+
+const PERIODS = [
+  { key: "30", label: "30 days" },
+  { key: "90", label: "90 days" },
+  { key: "year", label: "This year" },
+  { key: "all", label: "All" },
+];
+// Fixed order and colour per channel, so a filter never repaints them.
+const CHANNELS: ChartSeries[] = [
+  { key: "CATAWIKI", label: "Catawiki", color: "bg-[#257de0] dark:bg-[#338ced]" },
+  { key: "SHOPIFY", label: "Shopify", color: "bg-[#f47230] dark:bg-[#e76624]" },
+  { key: "OFFLINE", label: "Direct sales", color: "bg-[#00b894] dark:bg-[#00a888]" },
+  { key: "BOL", label: "bol", color: "bg-[#f2a600] dark:bg-[#d28e05]" },
+  { key: "BRICKLINK", label: "BrickLink", color: "bg-[#ee7fac] dark:bg-[#e24d8b]" },
+  { key: "EBAY", label: "eBay", color: "bg-[#008a17] dark:bg-[#0aac23]" },
+];
+const channelName = (key: string) => CHANNELS.find((c) => c.key === key)?.label ?? key;
+
+const euro = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
+const pct = (v: number) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
+
+function periodStart(period: string, now: Date): Date | null {
+  if (period === "all") return null;
+  if (period === "year") return new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+  return new Date(now.getTime() - Number(period) * DAY);
+}
+
+export default async function SalesPerformancePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await getCurrentUser();
-  if (!user) {
-    redirect("/login");
-  }
+  if (!user) redirect("/login");
 
-  // 1. Fetch Sales Aggregations
-  const sales = await prisma.sale.findMany({
-    include: { items: true },
-  });
+  const query = await searchParams;
+  const period = PERIODS.some((p) => p.key === query.period) ? String(query.period) : "year";
+  const channel = CHANNELS.some((c) => c.key === query.channel) ? String(query.channel) : null;
+  const now = new Date();
+  const from = periodStart(period, now);
+  const rolling = period === "30" || period === "90";
 
-  const grossRevenue = sales.reduce((sum, s) => sum + Number(s.grossRevenue), 0);
-  
-  const hasUnknownFees = sales.some(s => s.marketplaceFees === null);
-  const fees = sales.reduce((sum, s) => sum + (s.marketplaceFees !== null ? Number(s.marketplaceFees) : 0), 0);
-  
-  const hasUnknownNetRev = sales.some(s => s.netRevenue === null);
-  const netRevenue = sales.reduce((sum, s) => sum + (s.netRevenue !== null ? Number(s.netRevenue) : 0), 0);
+  const [allSales, previousSales, stock] = await Promise.all([
+    loadSales({ from }),
+    rolling ? loadSales({ from: new Date(from!.getTime() - Number(period) * DAY), to: from!, channel }) : Promise.resolve([]),
+    loadStock(),
+  ]);
+  const checks = await loadCatawikiChecks(stock);
+  const used = CHANNELS.filter((c) => allSales.some((s) => s.channel === c.key) || c.key === channel);
+  const sales = channel ? allSales.filter((s) => s.channel === channel) : allSales;
+  const { total, channels, months, products } = summarise(sales);
+  const previous = summarise(previousSales).total;
+  const recent = new Set((await loadSales({ from: new Date(now.getTime() - 180 * DAY) })).flatMap((s) => s.items.map((i) => i.productId)));
 
-  const shippingCost = sales.reduce((sum, s) => sum + Number(s.shippingCost), 0);
-  const discounts = sales.reduce((sum, s) => sum + Number(s.discount), 0);
+  const soldOut = products.filter((p) => p.units >= 2 && !stock.has(p.productId)).slice(0, 8);
+  const slow = [...stock].filter(([id, s]) => !recent.has(id) && s.value > 0).sort((a, b) => b[1].value - a[1].value);
+  const slowValue = slow.reduce((a, [, s]) => a + s.value, 0);
+  const costCoverage = total.value > 0 ? total.valueWithCost / total.value : 0;
+  const showCatawiki = checks.objects > 0 && (!channel || channel === "CATAWIKI");
 
-  const hasUnknownCogs = sales.some(s => s.items.some(item => item.unitCostAtSale === null));
-  const cogs = sales.reduce((sum, s) => {
-    return sum + s.items.reduce((s2, item) => s2 + (item.unitCostAtSale !== null ? item.quantity * Number(item.unitCostAtSale) : 0), 0);
-  }, 0);
-
-  const netProfit = netRevenue - cogs;
-  const marginPercentage = grossRevenue > 0 ? (netProfit / grossRevenue) * 100 : 0;
-  const aov = sales.length > 0 ? grossRevenue / sales.length : 0;
-
-  // 2. Fetch Top Selling Products
-  const saleItemsGrouped = await prisma.saleItem.groupBy({
-    by: ["productVariantId"],
-    _sum: {
-      quantity: true,
-      lineRevenue: true,
-    },
-    orderBy: {
-      _sum: {
-        quantity: "desc",
-      },
-    },
-    take: 5,
-  });
-
-  const topSellers = await Promise.all(
-    saleItemsGrouped.map(async (group) => {
-      const variant = await prisma.productVariant.findUnique({
-        where: { id: group.productVariantId },
-        include: { product: true },
-      });
-      return {
-        sku: variant?.sku || "N/A",
-        name: variant?.product.name || "Unknown Product",
-        setNumber: variant?.product.setNumber || "N/A",
-        quantitySold: group._sum.quantity || 0,
-        revenue: Number(group._sum.lineRevenue || 0),
-      };
-    })
-  );
-
-  // 3. Fetch Slow Moving Inventory (Variants with stock > 5 but low/zero sales)
-  const balances = await prisma.inventoryBalance.findMany({
-    where: { quantity: { gt: 5 } },
-    include: {
-      productVariant: {
-        include: { product: true },
-      },
-    },
-    orderBy: { quantity: "desc" },
-    take: 5,
-  });
-
-  const slowMoving = await Promise.all(
-    balances.map(async (bal) => {
-      // Find quantity sold in last 90 days
-      const sold = await prisma.saleItem.aggregate({
-        where: {
-          productVariantId: bal.productVariantId,
-          sale: {
-            saleDate: {
-              // eslint-disable-next-line react-hooks/purity
-              gte: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000),
-            },
-          },
-        },
-        _sum: { quantity: true },
-      });
-
-      return {
-        sku: bal.productVariant.sku,
-        name: bal.productVariant.product.name,
-        setNumber: bal.productVariant.product.setNumber,
-        stockCount: bal.quantity,
-        cogsValue: bal.quantity * Number(bal.averageCost),
-        soldLast90Days: sold._sum.quantity || 0,
-      };
-    })
-  );
-
-  // 4. Group sales by channel for a simple chart representation
-  const channelBreakdown = sales.reduce((acc: Record<string, number>, s) => {
-    const channel = s.marketplaceId || "OFFLINE";
-    acc[channel] = (acc[channel] || 0) + Number(s.grossRevenue);
-    return acc;
-  }, {});
-
-  const totalChannelsValue = Object.values(channelBreakdown).reduce((a, b) => a + b, 0);
-
-  const fmt = (val: number) => {
-    return new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" }).format(val);
+  const href = (change: { period?: string; channel?: string | null }) => {
+    const c = change.channel === undefined ? channel : change.channel;
+    return `/analytics?period=${change.period ?? period}${c ? `&channel=${c}` : ""}`;
   };
+  const card = "rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900";
+  const muted = "text-sm text-slate-600 dark:text-slate-400";
+  const pill = (on: boolean) =>
+    `rounded-lg px-3 py-1.5 text-sm font-medium ${on ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900" : "text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"}`;
+  const th = "py-2 pl-4 text-right font-medium first:pl-0 first:text-left";
+  const td = "py-2 pl-4 text-right tabular-nums first:pl-0 first:text-left";
+  const change = (current: number, before: number) =>
+    rolling && before > 0 ? `${current >= before ? "+" : ""}${Math.round((current / before - 1) * 100)}% on the ${period} days before` : null;
+
+  const tiles = [
+    { label: "Sales", value: euro.format(total.value), note: change(total.value, previous.value) ?? "Without shipping" },
+    {
+      label: "Items sold",
+      value: total.units.toLocaleString("en-IE"),
+      note: change(total.units, previous.units) ?? (total.units ? `${euro.format(total.value / total.units)} on average` : ""),
+    },
+    {
+      label: "Channel fees",
+      value: euro.format(total.fees),
+      note: total.feesUnknown ? `Not known for ${total.feesUnknown} of ${total.sales} sales` : total.value ? `${pct(total.fees / total.value)} of sales` : "",
+    },
+    {
+      label: "Profit before VAT",
+      value: total.valueWithCost > 0 ? euro.format(total.profit) : "Not known",
+      note:
+        total.valueWithCost > 0
+          ? `${pct(total.profit / total.valueWithCost)} margin, on the ${pct(costCoverage)} of sales with a known cost`
+          : "No purchase cost for these sales",
+    },
+  ];
 
   return (
-    <div className="space-y-8 font-sans transition-colors duration-200">
-      {/* Header */}
-      <div>
-        <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-          Commercial Analytics & Margins
-        </h1>
-        <p className="text-slate-500 text-xs mt-1.5 font-medium">
-          Deeper insights into your profitability, product performance, and asset allocations.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <header>
+        <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Sales performance</h1>
+        <p className={`mt-1 ${muted}`}>All channels together, matched to your stock and what you paid for it.</p>
+      </header>
 
-      {/* Metrics Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        {/* Gross Revenue */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
-          <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block">
-            Gross Commercial Revenue
-          </span>
-          <span className="text-2xl font-black text-slate-900 dark:text-white mt-3 block">
-            {fmt(grossRevenue)}
-          </span>
-          <p className="text-[10px] text-slate-400 mt-1 font-semibold">
-            Average Order Value: {fmt(aov)}
-          </p>
+      <nav aria-label="Filters" className="flex flex-wrap items-center gap-x-6 gap-y-2">
+        <div className="flex flex-wrap gap-1">
+          {PERIODS.map((p) => (
+            <Link key={p.key} href={href({ period: p.key })} aria-current={p.key === period ? "true" : undefined} className={pill(p.key === period)}>
+              {p.label}
+            </Link>
+          ))}
         </div>
-
-        {/* Cost of Goods Sold */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
-          <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block">
-            Cost of Goods Sold (COGS) {hasUnknownCogs && <span className="text-amber-500 text-[9px] font-bold ml-1 bg-amber-500/10 px-1.5 py-0.5 rounded">PARTIAL</span>}
-          </span>
-          <span className="text-2xl font-black text-slate-900 dark:text-white mt-3 block">
-            {fmt(cogs)}
-          </span>
-          <p className="text-[10px] text-slate-400 mt-1 font-semibold">
-            {hasUnknownCogs ? "Warning: Some variant costs are unknown" : "Calculated from historic acquisition averages"}
-          </p>
+        <div className="flex flex-wrap gap-1">
+          <Link href={href({ channel: null })} aria-current={!channel ? "true" : undefined} className={pill(!channel)}>
+            All channels
+          </Link>
+          {used.map((c) => (
+            <Link key={c.key} href={href({ channel: c.key })} aria-current={c.key === channel ? "true" : undefined} className={pill(c.key === channel)}>
+              {c.label}
+            </Link>
+          ))}
         </div>
+      </nav>
 
-        {/* Net Profit */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
-          <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block">
-            Net Profit {(hasUnknownNetRev || hasUnknownCogs || hasUnknownFees) && <span className="text-amber-500 text-[9px] font-bold ml-1 bg-amber-500/10 px-1.5 py-0.5 rounded">ESTIMATED</span>}
-          </span>
-          <span className="text-2xl font-black text-slate-900 dark:text-white mt-3 block">
-            {fmt(netProfit)}
-          </span>
-          <p className="text-[10px] text-emerald-500 mt-1 font-semibold">
-            {hasUnknownFees ? "Fees unknown for some orders" : "Deducted fees, shipping costs, discounts"}
-          </p>
-        </div>
+      <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {tiles.map((t) => (
+          <div key={t.label} className={card}>
+            <dt className={muted}>{t.label}</dt>
+            <dd className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">{t.value}</dd>
+            <dd className={`mt-1 ${muted}`}>{t.note}</dd>
+          </div>
+        ))}
+      </dl>
 
-        {/* Operating Margin */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
-          <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block">
-            Operating Net Margin {(hasUnknownNetRev || hasUnknownCogs || hasUnknownFees) && <span className="text-amber-500 text-[9px] font-bold ml-1 bg-amber-500/10 px-1.5 py-0.5 rounded">ESTIMATED</span>}
-          </span>
-          <span className="text-2xl font-black text-slate-900 dark:text-white mt-3 block">
-            {marginPercentage.toFixed(2)}%
-          </span>
-          <p className="text-[10px] text-slate-400 mt-1 font-semibold">
-            Percentage profit on gross sales
-          </p>
-        </div>
-      </div>
+      {sales.length === 0 ? (
+        <p className={`${card} ${muted}`}>No sales in this period.</p>
+      ) : (
+        <>
+          <section className={card}>
+            <h2 className="mb-4 text-base font-semibold">Sales by month</h2>
+            <SalesByMonthChart months={months} series={channel ? CHANNELS.filter((c) => c.key === channel) : used} />
+          </section>
 
-      {/* Graphs / Charts split */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Marketplace sales breakdown (1/3 width) */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm space-y-6">
-          <h2 className="text-sm font-bold text-slate-950 dark:text-white tracking-tight flex items-center gap-2">
-            <PieChart className="w-4 h-4 text-purple-600" />
-            <span>Marketplace Channels</span>
-          </h2>
-          
-          <div className="space-y-4">
-            {Object.entries(channelBreakdown).map(([channel, val]) => {
-              const share = totalChannelsValue > 0 ? (val / totalChannelsValue) * 100 : 0;
-              return (
-                <div key={channel} className="text-xs font-semibold text-slate-700 dark:text-slate-350 space-y-1.5">
-                  <div className="flex justify-between">
-                    <span className="uppercase tracking-wide text-[10px] text-slate-400">{channel}</span>
-                    <span>{fmt(val)} ({share.toFixed(1)}%)</span>
-                  </div>
-                  {/* CSS Progress Bar */}
-                  <div className="w-full bg-slate-100 dark:bg-slate-950 rounded-full h-2">
-                    <div
-                      className="bg-blue-600 h-2 rounded-full"
-                      style={{ width: `${share}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-            {Object.keys(channelBreakdown).length === 0 && (
-              <p className="text-center text-xs text-slate-400 font-semibold py-8">
-                No channel orders logged.
-              </p>
+          {!channel && (
+            <section className={`${card} overflow-x-auto`}>
+              <h2 className="text-base font-semibold">Channels</h2>
+              <table className="mt-2 w-full text-sm">
+                <thead className="text-slate-600 dark:text-slate-400">
+                  <tr>
+                    <th className={th}>Channel</th>
+                    <th className={th}>Sales</th>
+                    <th className={th}>Items</th>
+                    <th className={th}>Average</th>
+                    <th className={th}>Fees</th>
+                    <th className={th}>Profit before VAT</th>
+                    <th className={th}>Margin</th>
+                    <th className={th}>Cost known</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {channels.map((c) => (
+                    <tr key={c.channel}>
+                      <td className={`${td} font-medium`}>{channelName(c.channel)}</td>
+                      <td className={td}>{euro.format(c.value)}</td>
+                      <td className={td}>{c.units}</td>
+                      <td className={td}>{euro.format(c.value / c.units)}</td>
+                      <td className={td}>{c.feesUnknown === c.sales ? "Not known" : euro.format(c.fees)}</td>
+                      <td className={td}>{c.valueWithCost ? euro.format(c.profit) : "Not known"}</td>
+                      <td className={td}>{c.valueWithCost ? pct(c.profit / c.valueWithCost) : ""}</td>
+                      <td className={td}>{c.value ? pct(c.valueWithCost / c.value) : ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+
+          <section className={`${card} overflow-x-auto`}>
+            <h2 className="text-base font-semibold">Best selling sets</h2>
+            {products.length === 0 ? (
+              <p className={`mt-2 ${muted}`}>None of these sales are linked to a set yet.</p>
+            ) : (
+              <table className="mt-2 w-full text-sm">
+                <thead className="text-slate-600 dark:text-slate-400">
+                  <tr>
+                    <th className={th}>Set</th>
+                    <th className={th}>Sold</th>
+                    <th className={th}>Sales</th>
+                    <th className={th}>Average</th>
+                    <th className={th}>Profit before VAT</th>
+                    <th className={th}>In stock</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {products.slice(0, 15).map((p) => (
+                    <tr key={p.productId}>
+                      <td className={td}>
+                        <span className="font-medium">{p.setNumber}</span> {p.name}
+                      </td>
+                      <td className={td}>{p.units}</td>
+                      <td className={td}>{euro.format(p.value)}</td>
+                      <td className={td}>{euro.format(p.value / p.units)}</td>
+                      <td className={`${td} ${p.profit !== null && p.profit < 0 ? "text-red-700 dark:text-red-400" : ""}`}>
+                        {p.profit === null ? "Not known" : euro.format(p.profit)}
+                      </td>
+                      <td className={td}>{stock.get(p.productId)?.quantity ?? 0}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
-          </div>
-        </div>
+          </section>
+        </>
+      )}
 
-        {/* Detailed Profit & Loss statement (2/3 width) */}
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm space-y-6">
-          <h2 className="text-sm font-bold text-slate-950 dark:text-white tracking-tight flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-blue-650" />
-            <span>Financial Profit & Loss Statement (P&L)</span>
-          </h2>
-
-          <div className="divide-y divide-slate-100 dark:divide-slate-850 text-xs font-semibold text-slate-700 dark:text-slate-350 space-y-3.5 pt-2">
-            <div className="flex justify-between pt-3.5 first:pt-0">
-              <span className="text-slate-950 dark:text-white font-bold">Gross Revenue</span>
-              <span className="font-extrabold text-slate-900 dark:text-white">{fmt(grossRevenue)}</span>
-            </div>
-            <div className="flex justify-between pt-3.5">
-              <span>(-) Marketplace Transaction Fees {hasUnknownFees && <span className="text-amber-500 text-[9px] font-bold ml-1 bg-amber-500/10 px-1.5 py-0.5 rounded">ESTIMATED</span>}</span>
-              <span className="text-red-500 font-bold">-{fmt(fees)}</span>
-            </div>
-            <div className="flex justify-between pt-3.5">
-              <span>(-) Shipping Cost</span>
-              <span className="text-red-500 font-bold">-{fmt(shippingCost)}</span>
-            </div>
-            <div className="flex justify-between pt-3.5">
-              <span>(-) Discounts Offered</span>
-              <span className="text-red-500 font-bold">-{fmt(discounts)}</span>
-            </div>
-            <div className="flex justify-between pt-3.5 border-t border-slate-200 dark:border-slate-800 font-extrabold text-slate-900 dark:text-white">
-              <span>Net Settled Revenue {hasUnknownNetRev && <span className="text-amber-500 text-[9px] font-bold ml-1 bg-amber-500/10 px-1.5 py-0.5 rounded">ESTIMATED</span>}</span>
-              <span>{fmt(netRevenue)}</span>
-            </div>
-            <div className="flex justify-between pt-3.5">
-              <span>(-) Cost of Goods Sold (COGS) {hasUnknownCogs && <span className="text-amber-500 text-[9px] font-bold ml-1 bg-amber-500/10 px-1.5 py-0.5 rounded">PARTIAL</span>}</span>
-              <span className="text-red-500 font-bold">-{fmt(cogs)}</span>
-            </div>
-            <div className="flex justify-between pt-3.5 border-t-2 border-slate-200 dark:border-slate-800 font-black text-sm text-slate-950 dark:text-white bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg">
-              <span>Net Profit {(hasUnknownNetRev || hasUnknownCogs || hasUnknownFees) && <span className="text-amber-500 text-[9px] font-bold ml-1 bg-amber-500/10 px-1.5 py-0.5 rounded">ESTIMATED</span>}</span>
-              <span className="text-emerald-600">{fmt(netProfit)}</span>
-            </div>
+      {showCatawiki && (
+        <section className={card}>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-base font-semibold">Catawiki now</h2>
+            <Link href="/marketplaces/catawiki" className="text-sm font-semibold text-blue-600 dark:text-blue-400">
+              Upload and details
+            </Link>
           </div>
-        </div>
-      </div>
-
-      {/* Top Sellers & Slow Moving split */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* Top Sellers */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
-          <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800">
-            <h2 className="text-sm font-bold text-slate-950 dark:text-white tracking-tight flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-emerald-600" />
-              <span>Top Performing Products</span>
-            </h2>
-          </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {topSellers.map((item, idx) => (
-              <div key={idx} className="px-6 py-4 flex items-center justify-between text-xs font-semibold">
-                <div className="min-w-0 pr-4">
-                  <span className="text-slate-900 dark:text-slate-200 font-bold block truncate">
-                    {item.setNumber} - {item.name}
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-medium mt-0.5 block">
-                    SKU: {item.sku}
-                  </span>
-                </div>
-                <div className="text-right shrink-0">
-                  <span className="font-bold text-slate-950 dark:text-white block">
-                    {item.quantitySold} units sold
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-medium mt-0.5 block">
-                    Revenue: {fmt(item.revenue)}
-                  </span>
-                </div>
+          <dl className="mt-3 grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
+            {[
+              ["To ship", String(checks.toShip.length)],
+              ["Waiting for payment", `${checks.waiting.length} (${euro.format(checks.waitingValue)})`],
+              ["Still to be paid out", `${euro.format(checks.payoutDue)} for ${checks.payoutDueCount} sales`],
+              ["Buyers who never paid", `${checks.unpaid} (${pct(checks.unpaidRate)} of finished auctions)`],
+            ].map(([k, v]) => (
+              <div key={k}>
+                <dt className="text-slate-600 dark:text-slate-400">{k}</dt>
+                <dd className="mt-0.5 font-semibold">{v}</dd>
               </div>
             ))}
-            {topSellers.length === 0 && (
-              <p className="text-center text-xs text-slate-400 font-semibold py-8 select-none">
-                No product sales statistics aggregated.
-              </p>
-            )}
-          </div>
-        </div>
+          </dl>
+        </section>
+      )}
 
-        {/* Slow Moving Inventory */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
-          <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800">
-            <h2 className="text-sm font-bold text-slate-950 dark:text-white tracking-tight flex items-center gap-2">
-              <Package className="w-4 h-4 text-amber-500" />
-              <span>Slow Moving Capital Assets</span>
-            </h2>
-          </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {slowMoving.map((item, idx) => (
-              <div key={idx} className="px-6 py-4 flex items-center justify-between text-xs font-semibold">
-                <div className="min-w-0 pr-4">
-                  <span className="text-slate-900 dark:text-slate-200 font-bold block truncate">
-                    {item.setNumber} - {item.name}
-                  </span>
-                  <span className="text-[10px] text-slate-450 font-medium mt-0.5 block flex items-center gap-1">
-                    <Info className="w-3.5 h-3.5 text-slate-350" />
-                    Capital tied up: {fmt(item.cogsValue)}
-                  </span>
-                </div>
-                <div className="text-right shrink-0">
-                  <span className="font-bold text-slate-950 dark:text-white block">
-                    {item.stockCount} units in stock
-                  </span>
-                  <span className="text-[10px] text-red-500 font-medium mt-0.5 block">
-                    Sold last 90d: {item.soldLast90Days}
-                  </span>
-                </div>
-              </div>
-            ))}
-            {slowMoving.length === 0 && (
-              <p className="text-center text-xs text-slate-400 font-semibold py-8 select-none">
-                All inventory assets showing regular velocity.
-              </p>
+      {showCatawiki && (
+        <section className={card}>
+          <h2 className="text-base font-semibold">Catawiki sales against your inventory</h2>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+            <li>
+              {checks.notInSheet} of {checks.sold} Catawiki sales are not in the Google Sheet, so the stock count may still include them.
+            </li>
+            <li>
+              {checks.unmatched.length} sales could not be linked to a set in the inventory.{" "}
+              {checks.unmatched.length > 0 && (
+                <Link href="/marketplaces/catawiki" className="font-semibold text-blue-600 dark:text-blue-400">
+                  Link them
+                </Link>
+              )}
+            </li>
+            <li>{checks.noCost} linked sales have no purchase cost. For a used set, the cost is only known if the sheet names its lot.</li>
+            {checks.sheetNotFound > 0 && (
+              <li>
+                {checks.sheetNotFound} Catawiki sales in the Google Sheet are not in the Catawiki file for the same dates. They are left out of the totals.
+              </li>
             )}
-          </div>
-        </div>
+          </ul>
+          {checks.costToCheck.length > 0 && (
+            <details className="mt-4 text-sm">
+              <summary className="cursor-pointer font-semibold">
+                Costs to check: {checks.costToCheck.length} sales with a cost of more than twice the price
+              </summary>
+              <p className={`mt-1 ${muted}`}>Often the lot has the price of a whole box as the price of one set.</p>
+              <ul className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
+                {checks.costToCheck.map((o) => (
+                  <li key={o.objectNumber} className="flex justify-between gap-4 py-2">
+                    <span className="min-w-0 truncate">{o.title}</span>
+                    <span className="shrink-0 tabular-nums">
+                      sold {euro.format(o.bid)}, cost {euro.format(o.cost)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {checks.stockToCheck.length > 0 && (
+            <details className="mt-4 text-sm">
+              <summary className="cursor-pointer font-semibold">
+                Stock to count: {checks.stockToCheck.length} sets sold on Catawiki, not in the sheet, and still shown in stock
+              </summary>
+              <table className="mt-2 w-full">
+                <thead className="text-slate-600 dark:text-slate-400">
+                  <tr>
+                    <th className={th}>Set</th>
+                    <th className={th}>Sold, not in the sheet</th>
+                    <th className={th}>Stock shown</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {checks.stockToCheck.slice(0, 100).map((s) => (
+                    <tr key={s.setNumber}>
+                      <td className={td}>
+                        <span className="font-medium">{s.setNumber}</span> {s.name}
+                      </td>
+                      <td className={td}>{s.sold}</td>
+                      <td className={td}>{s.stock}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </details>
+          )}
+        </section>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className={card}>
+          <h2 className="text-base font-semibold">Sold out, but selling</h2>
+          <p className={`mt-1 ${muted}`}>Sold at least twice in this period, none left in stock.</p>
+          <ul className="mt-2 divide-y divide-slate-100 text-sm dark:divide-slate-800">
+            {soldOut.map((p) => (
+              <li key={p.productId} className="flex justify-between gap-4 py-2">
+                <span className="min-w-0 truncate">
+                  <span className="font-medium">{p.setNumber}</span> {p.name}
+                </span>
+                <span className="shrink-0 tabular-nums">
+                  {p.units} sold, {euro.format(p.value / p.units)} each
+                </span>
+              </li>
+            ))}
+            {soldOut.length === 0 && <li className={`py-2 ${muted}`}>None.</li>}
+          </ul>
+        </section>
+        <section className={card}>
+          <h2 className="text-base font-semibold">Not selling</h2>
+          <p className={`mt-1 ${muted}`}>
+            {slow.length} sets in stock without a sale in 180 days, {euro.format(slowValue)} at purchase cost. The largest:
+          </p>
+          <ul className="mt-2 divide-y divide-slate-100 text-sm dark:divide-slate-800">
+            {slow.slice(0, 8).map(([id, s]) => (
+              <li key={id} className="flex justify-between gap-4 py-2">
+                <span className="min-w-0 truncate">
+                  <span className="font-medium">{s.setNumber}</span> {s.name}
+                </span>
+                <span className="shrink-0 tabular-nums">
+                  {s.quantity} in stock, {euro.format(s.value)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
+
+      <p className={muted}>
+        Sales leave out shipping charged to buyers, which is assumed to pay for the shipping. Cost comes from the lot in the Google Sheet, or else from the
+        average price of the lots bought before the sale.
+      </p>
     </div>
   );
 }

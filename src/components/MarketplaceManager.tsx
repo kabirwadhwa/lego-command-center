@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import BolSyncButton from "./BolSyncButton";
 import { MarketplaceType } from "@prisma/client";
 import { saveMarketplaceConfigAction, disconnectMarketplaceAction, testMarketplaceConnectionAction } from "@/app/actions/marketplaceActions";
 
@@ -150,7 +151,7 @@ export default function MarketplaceManager({ initialMarketplaces }: MarketplaceM
       return ["Orders (Sync/Import)", "Inventory Sync", "Real pricing lookup", "Webhooks signature validation"];
     }
     if (id === MarketplaceType.BOL) {
-      return ["Orders (Sync/Import)", "Inventory Sync", "Real pricing lookup"];
+      return ["Orders (read every 5 minutes)", "Parcel delivery updates", "Phone notifications"];
     }
     return ["Auction Listings lookup", "Bid tracking", "Past sold pricing feed"];
   };
@@ -235,6 +236,7 @@ export default function MarketplaceManager({ initialMarketplaces }: MarketplaceM
                           </Link>
                         </>
                       )}
+                      {m.id === MarketplaceType.BOL && <BolSyncButton />}
                       <button
                         onClick={() => startEditing(m)}
                         className="w-full py-2 px-4 bg-slate-700 hover:bg-slate-600 active:bg-slate-650 text-white font-semibold text-xs rounded-lg transition-colors border border-slate-600"

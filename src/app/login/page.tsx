@@ -4,12 +4,17 @@ import { cookies } from "next/headers";
 
 export const dynamic = "force-dynamic";
 
-export default async function LoginPage() {
+/** Only known pages, so a link cannot send people to another site after signing in. */
+const RETURN_PAGES = ["/phone"];
+
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
+  const { next } = await searchParams;
+  const returnTo = typeof next === "string" && RETURN_PAGES.includes(next) ? next : "/";
   const user = await getCurrentUser();
 
   // If already logged in, redirect to dashboard
   if (user) {
-    redirect("/");
+    redirect(returnTo);
   }
 
   const appMode = getAppMode();
@@ -37,6 +42,7 @@ export default async function LoginPage() {
           /* Password input for Demo Access Gate */
           <form action="/api/auth/demo" method="POST" className="flex flex-col space-y-4">
             <input type="hidden" name="action" value="verify-password" />
+            <input type="hidden" name="next" value={returnTo} />
             <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3 text-xs text-amber-300 font-medium leading-relaxed">
               <strong>Protected Demo Environment</strong>: Access requires the demo password.
             </div>
@@ -65,6 +71,7 @@ export default async function LoginPage() {
           /* Demo Mode Switcher Card */
           <form action="/api/auth/demo" method="POST" className="flex flex-col space-y-4">
             <input type="hidden" name="action" value="login-profile" />
+            <input type="hidden" name="next" value={returnTo} />
             <div className="bg-blue-500/10 border border-blue-500/20 rounded-lg p-3 text-xs text-blue-300 font-medium leading-relaxed">
               <strong>Demo Environment Active</strong>: Select a seed user profile to simulate authenticated session roles.
             </div>

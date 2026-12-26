@@ -4,6 +4,8 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "LEGO Command Center",
   description: "Single operational command center for LEGO resellers",
+  appleWebApp: { capable: true, title: "LEGO Center", statusBarStyle: "default" },
+  icons: { apple: "/icons/apple-touch-icon.png" },
 };
 
 export default function RootLayout({

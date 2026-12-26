@@ -140,6 +140,28 @@ model User {
   status    String   @default("ACTIVE") // "ACTIVE" | "INACTIVE"
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  pushSubscriptions PushSubscription[]
+}
+
+// A phone or browser that gets notifications for this user
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// Web Push signing keys, created by the app on first use (one row, "vapid")
+model PushKeys {
+  id         String @id
+  publicKey  String
+  privateKey String
 }
 
 // Conceptual LEGO Set
@@ -575,9 +597,9 @@ model ShopifyStoreVariant {
   @@index([setNumber])
 }
 
-// Last run of an integration sync (Shopify for now).
+// Last run of an integration sync.
 model IntegrationSync {
-  id              String    @id // "shopify"
+  id              String    @id // "shopify" | "bol"
   lastSyncAt      DateTime?
   lastStatus      String?
   lastSummaryJson String?

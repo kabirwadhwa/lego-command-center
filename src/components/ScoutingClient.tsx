@@ -222,7 +222,7 @@ function SearchTab({ canEdit }: { canEdit: boolean }) {
           </label>
           <label className="flex flex-col gap-1">
             Only these shops (optional)
-            <input value={hosts} onChange={(e) => setHosts(e.target.value)} placeholder="bol.com, amazon.nl…" className={input} />
+            <input value={hosts} onChange={(e) => setHosts(e.target.value)} placeholder="bol.com, proshop.nl…" className={input} />
           </label>
           <label className="flex flex-col gap-1">
             BrickLink seller countries (empty = all)

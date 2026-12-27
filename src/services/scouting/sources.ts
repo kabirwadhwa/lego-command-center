@@ -271,6 +271,7 @@ const NOT_SHOPS = [
   "bricksetforyou", "clickmybrick", "brick-it.be", "bricksverhuur", "huurjebricks", "blokjeshuren", "blokkenhuren", "brickfun.be", // rentals
   "pricewatch", "prijsvergelijk", "preisvergleich", "ledenicheur", "dealabs", "mydealz", "pepper.com", "camelcamelcamel", "keepa.com",
   "marktplaats.", "2dehands.", "2ememain.", "kleinanzeigen.", "vinted.", "leboncoin.", "pricecharting.", // private ads and price lists
+  "amazon.", "ebay.com", "ebay.co.uk", // no readable price for us, or not priced in EUR: each would still cost a paid load
   "walmart.com", "target.com", "bestbuy.com", // do not deliver to the EU
 ];
 

@@ -257,7 +257,7 @@ function SearchTab({ canEdit }: { canEdit: boolean }) {
               <input type="checkbox" checked={includeBrickLink} onChange={(e) => setIncludeBrickLink(e.target.checked)} /> BrickLink stores
             </label>
             <label className="flex items-center gap-2">
-              <input type="checkbox" checked={includeWeb} onChange={(e) => setIncludeWeb(e.target.checked)} /> Web shops (Brave)
+              <input type="checkbox" checked={includeWeb} onChange={(e) => setIncludeWeb(e.target.checked)} /> Web shops, Marktplaats and 2dehands
             </label>
           </div>
         </div>
@@ -380,6 +380,15 @@ function ResultView({
           </p>
           {r.brickLink.error && <p className="text-amber-300">BrickLink: {r.brickLink.error}</p>}
           {r.web.error && <p className="text-amber-300">Web: {r.web.error}</p>}
+          {r.ads.map((s) =>
+            s.error ? (
+              <p key={s.host} className="text-amber-300">{s.error}</p>
+            ) : (
+              <p key={s.host} className="text-slate-500">
+                {s.site}: {s.adsRead} ads read, {r.offers.filter((o) => o.source === "ADS" && o.host === s.host).length} shown{s.noPrice > 0 ? `, ${s.noPrice} open to bids without a price (listed below)` : ""}
+              </p>
+            )
+          )}
           {r.brickLink.skippedNonEur > 0 && (
             <p className="text-slate-500">{r.brickLink.skippedNonEur} BrickLink lots skipped: priced in another currency</p>
           )}
@@ -425,7 +434,7 @@ function ResultView({
                 return (
                   <tr key={o.fingerprint + o.askPrice} className="hover:bg-slate-800/30">
                     <td className="px-3 py-2"><Badge v={e.verdict} /></td>
-                    <td className="px-3 py-2 text-slate-400">{o.source === "BRICKLINK" ? "BrickLink" : "Web"}</td>
+                    <td className="px-3 py-2 text-slate-400">{o.source === "BRICKLINK" ? "BrickLink" : o.source === "ADS" ? (o.host?.startsWith("2dehands") ? "2dehands" : "Marktplaats") : "Web"}</td>
                     <td className="max-w-[220px] truncate px-3 py-2 text-slate-200" title={o.title}>
                       {o.url ? (
                         <a href={o.url} target="_blank" rel="noreferrer" className="hover:text-sky-300 hover:underline">{o.seller}</a>
@@ -498,7 +507,7 @@ function ResultView({
         <p className="border-t border-slate-800 px-5 py-3 text-[11px] text-slate-500">
           Max buy = reference − {r.settings.sellChannel} fees − {r.settings.targetMarginPct}% target margin − inbound shipping. Buy qty covers 3 months of our
           sales minus stock and inbound (1 test unit when we have no sales history). Every price shown was proven just now: a BrickLink lot price
-          set by the seller in EUR, or the shop&apos;s own product data read from the live page (set number / EAN, EUR price, stock)
+          set by the seller in EUR, or the shop&apos;s own product data read from the live page (set number / EAN, EUR price, stock), or the asking price in a Marktplaats or 2dehands ad
           {r.web.aiEnabled ? ", then re-read by the AI check" : ""}. BrickLink prices are what a buyer in Belgium pays (seller’s VAT included where charged), excluding shipping. A verdict is advice only — nothing is
           bought automatically.
         </p>
@@ -507,14 +516,14 @@ function ResultView({
       {r.web.unverified.length > 0 && (
         <details className="rounded-xl border border-slate-800 bg-slate-900/40">
           <summary className="cursor-pointer px-5 py-3 text-xs text-slate-400">
-            {r.web.unverified.length} search results not shown — they could not be proven ({r.web.pagesChecked} pages checked)
+            {r.web.unverified.length} pages and ads not shown as offers, with the reason
           </summary>
           <ul className="divide-y divide-slate-800 border-t border-slate-800 text-xs">
             {r.web.unverified.map((u) => (
               <li key={u.url} className="flex gap-3 px-5 py-2">
                 <span className={`w-20 shrink-0 ${u.status === "BLOCKED" ? "text-amber-300" : "text-slate-500"}`}>{UNVERIFIED_LABEL[u.status] ?? u.status}</span>
                 <a href={u.url} target="_blank" rel="noreferrer" className="w-56 shrink-0 truncate text-slate-300 hover:text-sky-300 hover:underline">{u.host}</a>
-                <span className="text-slate-500">{u.reason}</span>
+                <span className="text-slate-500">{u.reason}{/marktplaats|2dehands/.test(u.host) ? ` — ${u.title}` : ""}</span>
               </li>
             ))}
           </ul>
@@ -850,7 +859,7 @@ function RuleEditor({
       </label>
       <div className="flex flex-col justify-end gap-1">
         <label className="flex items-center gap-2"><input type="checkbox" checked={r.includeBrickLink} onChange={(e) => set("includeBrickLink", e.target.checked)} /> BrickLink stores</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={r.includeWeb} onChange={(e) => set("includeWeb", e.target.checked)} /> Web shops</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={r.includeWeb} onChange={(e) => set("includeWeb", e.target.checked)} /> Web shops, Marktplaats and 2dehands</label>
       </div>
       <div className="flex flex-col justify-end gap-1">
         <label className="flex items-center gap-2"><input type="checkbox" checked={r.active} onChange={(e) => set("active", e.target.checked)} /> Active (runs on schedule)</label>

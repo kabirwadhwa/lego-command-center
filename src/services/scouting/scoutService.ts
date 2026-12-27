@@ -24,6 +24,7 @@ import {
   confidenceRank,
 } from "./evaluate";
 import { RawOffer, Unverified, scanBrickLink, scanWeb } from "./sources";
+import { AdSiteScan, scanAds } from "./classifieds";
 import { aiEnabled } from "./aiVerify";
 import { unlockerEnabled } from "./pageVerify";
 import { brickLinkFactsCache, getKnownPages, saveKnownPages } from "./scoutCache";
@@ -66,14 +67,16 @@ export interface ScoutResult {
   demand: DemandContext & { velocityPerMonth: number };
   brickLink: { storesWithStock: number; soldNewUnits6m: number; soldError: string | null; skippedNonEur: number; skippedIncomplete: number; complete: boolean; seenUpTo: number | null; loads: number; error: string | null };
   web: { discovered: boolean; queries: number; pagesChecked: number; aiChecked: number; aiEnabled: boolean; unlockerUsed: number; unlockerEnabled: boolean; error: string | null; unverified: Unverified[] };
+  /** Marktplaats and 2dehands; empty when not searched. */
+  ads: AdSiteScan[];
   offers: ScoredOffer[];
   settings: EvaluationSettings;
 }
 
 const DAY = 24 * 3600 * 1000;
 
-export function fingerprintOf(setNumber: string, o: Pick<RawOffer, "source" | "seller" | "condition">): string {
-  return `${o.source}|${(o.seller || "").toLowerCase()}|${setNumber}|${o.condition}`;
+export function fingerprintOf(setNumber: string, o: Pick<RawOffer, "source" | "seller" | "condition" | "lotId">): string {
+  return `${o.source}|${(o.seller || "").toLowerCase()}${o.lotId ? `#${o.lotId}` : ""}|${setNumber}|${o.condition}`;
 }
 
 /** Our own position in a set: stock, inbound purchases, sales in the last 90 days. */
@@ -110,11 +113,11 @@ export function priceBand(anchor: number): { minPrice: number | null; maxPrice: 
 }
 
 /** Paid page loads of a scan: BrickLink requests (when they go through the unblocker) + blocked shops. */
-export function paidLoads(r: Pick<ScoutResult, "brickLink" | "web">): number {
-  return (unlockerEnabled() ? r.brickLink.loads : 0) + r.web.unlockerUsed;
+export function paidLoads(r: Pick<ScoutResult, "brickLink" | "web" | "ads">): number {
+  return (unlockerEnabled() ? r.brickLink.loads : 0) + r.web.unlockerUsed + r.ads.reduce((n, s) => n + s.unlockerUsed, 0);
 }
 
-/** Scouts one set across BrickLink stores and web shops. */
+/** Scouts one set across BrickLink stores, web shops, Marktplaats and 2dehands. */
 export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<ScoutResult> {
   const settings: EvaluationSettings = {
     sellChannel: opts.sellChannel ?? DEFAULT_SETTINGS.sellChannel,
@@ -132,7 +135,7 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
   const discover = opts.mayDiscover !== false && !searchedRecently;
   const readWeb = opts.includeWeb !== false && (discover || known.pages.length > 0);
   const from = Date.now();
-  const [demand, bl, web] = await Promise.all([
+  const [demand, bl, web, ads] = await Promise.all([
     demandFor(setNumber),
     opts.includeBrickLink === false
       ? Promise.resolve(null)
@@ -150,6 +153,17 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
           answerBy: opts.maxWaitMs && from + opts.maxWaitMs.shops,
           discover,
         }),
+    // Read at every scan: ads come and go within hours, and reading them costs no search.
+    opts.includeWeb === false
+      ? Promise.resolve(null)
+      : scanAds(setNumber, {
+          setName: facts.name,
+          anchor,
+          ...priceBand(anchor),
+          hosts: opts.hosts,
+          unlockerMax: Math.min(4, opts.unlockerMax ?? Infinity),
+          answerBy: opts.maxWaitMs && from + opts.maxWaitMs.shops,
+        }),
   ]);
   if (web?.pages && (web.pages.length || known.pages.length)) {
     await saveKnownPages(setNumber, known, {
@@ -164,7 +178,7 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
   const reference = pickReference(refInputs);
   const usedRef = pickReference({ brickEconomyNew: facts.usedValue, brickLinkSoldNew: bl?.soldUsedAvg ?? null, ourAvgSale: null }, "used");
 
-  const raw = [...(bl?.offers ?? []), ...(web?.offers ?? [])].filter((o) => wanted === "ANY" || o.condition === wanted);
+  const raw = [...(bl?.offers ?? []), ...(web?.offers ?? []), ...(ads?.offers ?? [])].filter((o) => wanted === "ANY" || o.condition === wanted);
 
   const offers: ScoredOffer[] = raw
     .map((o) => {
@@ -221,8 +235,9 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
       unlockerUsed: web?.unlockerUsed ?? 0,
       unlockerEnabled: web?.unlockerEnabled ?? false,
       error: web?.error ?? null,
-      unverified: web?.unverified ?? [],
+      unverified: [...(web?.unverified ?? []), ...(ads?.unverified ?? [])],
     },
+    ads: ads?.sites ?? [],
     offers,
     settings,
   };

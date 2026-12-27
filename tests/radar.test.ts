@@ -3,6 +3,7 @@
  * budgets and the lock. Network sources are mocked; the database is real.
  */
 const bl = { offers: [] as unknown[], error: null as string | null, complete: true };
+const ads = { offers: [] as unknown[], sites: [] as unknown[] };
 const blOffer = (seller: string, price: number) => ({
   source: "BRICKLINK", seller, host: "bricklink.com", country: "NL", url: `https://store.bricklink.com/${seller}?itemID=1`, title: "Radar set",
   askPrice: price, currency: "EUR", quantityAvailable: 2, condition: "NEW", priceFrom: "LISTING", exactMatch: true,
@@ -12,6 +13,7 @@ jest.mock("@/services/scouting/sources", () => ({
   scanBrickLink: jest.fn(async () => ({ offers: bl.offers, soldNewAvg: 600, soldNewUnits: 40, storesWithStock: 2, skippedNonEur: 0, complete: bl.complete, seenUpTo: 100, loads: 1, error: bl.error })),
   scanWeb: jest.fn(async () => ({ offers: [], unverified: [], queries: 3, pagesChecked: 0, aiChecked: 0, unlockerUsed: 0, unlockerEnabled: false, error: null })),
 }));
+jest.mock("@/services/scouting/classifieds", () => ({ scanAds: jest.fn(async () => ({ offers: ads.offers, unverified: [], sites: ads.sites })) }));
 jest.mock("@/services/pricing/setFacts/setFactsService", () => ({
   lookupSet: jest.fn(async (input: string) => ({
     setNumber: `${input}-1`, input, name: "Radar set", theme: "Icons", subtheme: null, year: 2023, pieces: 100,
@@ -161,6 +163,26 @@ describe("radar — scanning with the database", () => {
     bl.offers = [blOffer("cheap", 370)];
     await radarTick("SCHEDULE", { onlySet: SET });
     expect(slackPosts).toHaveLength(3);
+  });
+
+  it("private ads are followed one by one, and gone only when every ad was read", async () => {
+    const ad = (lotId: string, askPrice: number) => ({ ...blOffer("Marktplaats ad", askPrice), source: "ADS", host: "marktplaats.nl", lotId, url: `https://www.marktplaats.nl/v/${lotId}` });
+    const site = { site: "Marktplaats", host: "marktplaats.nl", adsRead: 2, offers: 2, noPrice: 0, unlockerUsed: 0, complete: true, error: null };
+    const rows = () => prisma.scoutItem.findMany({ where: { setNumber: SET, source: "ADS" }, orderBy: { askPrice: "asc" }, select: { askPrice: true, gone: true } }).then((l) => l.map((i) => [Number(i.askPrice), i.gone]));
+    ads.offers = [ad("m1", 350), ad("m2", 360)];
+    ads.sites = [site];
+    await radarTick("SCHEDULE", { onlySet: SET });
+    expect(await rows()).toEqual([[350, false], [360, false]]);
+    ads.offers = [ad("m2", 360)];
+    ads.sites = [{ ...site, complete: false, error: "Marktplaats: HTTP 403" }];
+    await radarTick("SCHEDULE", { onlySet: SET });
+    expect(await rows()).toEqual([[350, false], [360, false]]);
+    ads.sites = [site];
+    await radarTick("SCHEDULE", { onlySet: SET });
+    expect(await rows()).toEqual([[350, true], [360, false]]);
+    ads.offers = [];
+    ads.sites = [];
+    await prisma.scoutItem.deleteMany({ where: { setNumber: SET, source: "ADS" } });
   });
 
   const item = () => prisma.scoutItem.findFirstOrThrow({ where: { setNumber: SET, seller: "cheap" } });

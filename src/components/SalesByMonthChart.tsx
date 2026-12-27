@@ -20,11 +20,20 @@ const axis = (v: number, max: number) => (v > 0 && max >= 10_000 ? `€${v / 100
 const label = (month: string, long = false) =>
   new Intl.DateTimeFormat("en-GB", { month: long ? "long" : "short", ...(long ? { year: "numeric" } : {}), timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
 
-/** Stacked columns: sales value per month, split by channel. */
-export default function SalesByMonthChart({ months, series }: { months: { month: string; values: Record<string, number> }[]; series: ChartSeries[] }) {
+/** Columns per month: stacked parts of one total, or side by side when the series are not parts of a total. */
+export default function SalesByMonthChart({
+  months,
+  series,
+  sideBySide = false,
+}: {
+  months: { month: string; values: Record<string, number> }[];
+  series: ChartSeries[];
+  sideBySide?: boolean;
+}) {
   const [active, setActive] = useState<number | null>(null);
   const totals = months.map((m) => series.reduce((a, s) => a + (m.values[s.key] ?? 0), 0));
-  const max = niceMax(Math.max(...totals, 0));
+  const max = niceMax(Math.max(...(sideBySide ? months.flatMap((m) => series.map((s) => m.values[s.key] ?? 0)) : totals), 0));
+  const showTotal = series.length > 1 && !sideBySide;
   const ticks = [max, max * 0.75, max * 0.5, max * 0.25, 0];
   const every = Math.ceil(months.length / 14);
 
@@ -58,19 +67,21 @@ export default function SalesByMonthChart({ months, series }: { months: { month:
                 <button
                   key={m.month}
                   type="button"
-                  aria-label={`${label(m.month, true)}: ${eur.format(totals[i])}`}
+                  aria-label={`${label(m.month, true)}: ${
+                    sideBySide ? series.map((s) => `${s.label} ${eur.format(m.values[s.key] ?? 0)}`).join(", ") : eur.format(totals[i])
+                  }`}
                   onMouseEnter={() => setActive(i)}
                   onFocus={() => setActive(i)}
                   onBlur={() => setActive(null)}
                   className={`flex h-full flex-1 items-end justify-center outline-none ${active === i ? "bg-slate-500/10" : ""}`}
                 >
-                  <span className="flex h-full w-[70%] max-w-6 flex-col-reverse gap-0.5">
+                  <span className={`flex h-full w-[70%] gap-0.5 ${sideBySide ? "max-w-12 items-end justify-center" : "max-w-6 flex-col-reverse"}`}>
                     {series
                       .filter((s) => (m.values[s.key] ?? 0) > 0)
                       .map((s, k, shown) => (
                         <span
                           key={s.key}
-                          className={`block w-full ${s.color} ${k === shown.length - 1 ? "rounded-t" : ""}`}
+                          className={`block ${sideBySide ? "max-w-6 flex-1" : "w-full"} ${s.color} ${sideBySide || k === shown.length - 1 ? "rounded-t" : ""}`}
                           style={{ height: `${(m.values[s.key] / max) * 100}%` }}
                         />
                       ))}
@@ -95,7 +106,7 @@ export default function SalesByMonthChart({ months, series }: { months: { month:
                       <span className="tabular-nums">{eur.format(months[active].values[s.key])}</span>
                     </p>
                   ))}
-                {series.length > 1 && (
+                {showTotal && (
                   <p className="mt-2 flex justify-between border-t border-slate-200 pt-2 font-semibold dark:border-slate-700">
                     <span>Total</span>
                     <span className="tabular-nums">{eur.format(totals[active])}</span>
@@ -125,7 +136,7 @@ export default function SalesByMonthChart({ months, series }: { months: { month:
                     {s.label}
                   </th>
                 ))}
-                <th className="py-1 text-right font-medium">Total</th>
+                {!sideBySide && <th className="py-1 text-right font-medium">Total</th>}
               </tr>
             </thead>
             <tbody>
@@ -137,7 +148,7 @@ export default function SalesByMonthChart({ months, series }: { months: { month:
                       {eur.format(m.values[s.key] ?? 0)}
                     </td>
                   ))}
-                  <td className="py-1 text-right font-semibold">{eur.format(totals[i])}</td>
+                  {!sideBySide && <td className="py-1 text-right font-semibold">{eur.format(totals[i])}</td>}
                 </tr>
               ))}
             </tbody>

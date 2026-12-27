@@ -161,7 +161,7 @@ export default async function DashboardPage() {
               {fmt(revenueThisMonth)}
             </span>
             <p className="text-[10px] text-emerald-500 mt-1 font-semibold flex items-center gap-1">
-              Profit before VAT, where the cost is known: {fmt(profitThisMonth)}
+              Profit after fees and VAT, where the cost is known: {fmt(profitThisMonth)}
             </p>
           </div>
         </div>

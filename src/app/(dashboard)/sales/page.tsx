@@ -3,6 +3,8 @@ import { getCurrentUser } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { Calendar } from "lucide-react";
 import Link from "next/link";
+import { SALE_WITH_ITEMS, costKnown, saleFigures, toPerfSale } from "@/services/performance/salesPerformance";
+import { loadCostLots } from "@/services/performance/lotCosts";
 
 const PER_PAGE = 50;
 
@@ -21,17 +23,9 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     orderBy: [{ saleDate: "desc" }, { id: "asc" }],
     skip: (page - 1) * PER_PAGE,
     take: PER_PAGE,
-    include: {
-      items: {
-        include: {
-          productVariant: {
-            include: { product: true },
-          },
-          inventoryAccount: true,
-        },
-      },
-    },
+    include: SALE_WITH_ITEMS,
   });
+  const lots = await loadCostLots({ productVariantId: { in: sales.flatMap((s) => s.items.map((i) => i.productVariantId)) } });
 
   const fmt = (val: string | number | object | unknown) => {
     return new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" }).format(Number(val));
@@ -73,19 +67,17 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
             </div>
           ) : (
             sales.map((sale) => {
-              const hasUnknownCost = sale.items.length === 0 || sale.items.some(item => item.unitCostAtSale === null);
-              const cogs = hasUnknownCost 
-                ? null 
-                : sale.items.reduce((sum, item) => sum + item.quantity * Number(item.unitCostAtSale), 0);
-              
+              // Same figures as Sales performance.
+              const perf = toPerfSale(sale, lots);
+              const figures = saleFigures(perf);
+              const hasUnknownCost = !costKnown(perf);
+              const cogs = figures.cost;
               const gross = Number(sale.grossRevenue);
-              const fees = sale.marketplaceFees !== null ? Number(sale.marketplaceFees) : null;
-              const shippingCost = Number(sale.shippingCost);
-              const netRevenueVal = sale.netRevenue !== null ? Number(sale.netRevenue) : null;
-              // Same as Sales performance: shipping paid by the buyer covers the shipping, it is not profit.
-              const shippingCharged = Number(sale.shippingRevenue);
-              const profit = (netRevenueVal === null || cogs === null) ? null : netRevenueVal - (shippingCost > 0 ? 0 : shippingCharged) - cogs;
-              const margin = (profit === null || gross <= shippingCharged) ? null : (profit / (gross - shippingCharged)) * 100;
+              const fees = perf.fees;
+              const shippingCost = perf.shippingCost;
+              const netRevenueVal = perf.net;
+              const profit = figures.profit;
+              const roi = profit === null || !cogs ? null : (profit / cogs) * 100;
 
               return (
                 <div key={sale.id} className="p-6 space-y-4">
@@ -124,14 +116,14 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
 
                   {/* Items List */}
                   <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200/60 dark:border-slate-850 rounded-lg p-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 space-y-3">
-                    {sale.items.map((item) => (
+                    {sale.items.map((item, n) => (
                       <div key={item.id} className="flex justify-between items-center">
                         <div className="min-w-0 pr-4">
                           <span className="text-slate-850 dark:text-slate-200 font-bold block truncate">
                             {item.productVariant.product.setNumber} - {item.productVariant.product.name} ({item.productVariant.condition.replace("_", " ")})
                           </span>
                           <span className="text-[9px] text-slate-400 font-medium block mt-0.5">
-                            SKU: {item.productVariant.sku} • Cost Basis at Sale: {item.unitCostAtSale === null ? "Unknown" : fmt(Number(item.unitCostAtSale))} • Account: {item.inventoryAccount.name}
+                            SKU: {item.productVariant.sku} • Cost Basis at Sale: {perf.items[n].unitCost ? fmt(perf.items[n].unitCost) : "Unknown"} • Account: {item.inventoryAccount.name}
                           </span>
                         </div>
                         <div className="text-right shrink-0 text-slate-900 dark:text-white font-bold">
@@ -149,19 +141,20 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
                         ) : fees > 0 ? (
                           <span>Fees: <strong className="text-slate-700 dark:text-slate-300 font-bold normal-case">{fmt(fees)}</strong></span>
                         ) : null}
+                        <span>VAT (estimate): <strong className="text-slate-700 dark:text-slate-300 font-bold normal-case">{fmt(figures.vat)}</strong></span>
                         {shippingCost > 0 && <span>Shipping Cost: <strong className="text-slate-700 dark:text-slate-300 font-bold normal-case">{fmt(shippingCost)}</strong></span>}
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-slate-400">Margin:</span>
+                        <span className="text-slate-400">Profit and ROI:</span>
                         {sale.status !== "COMPLETED" ? (
                           <span className="font-medium normal-case">Not counted</span>
                         ) : profit === null ? (
                           <span className="text-amber-500 font-medium normal-case">
-                            {hasUnknownCost ? "Profit unavailable — acquisition cost missing" : "Profit unavailable — fees unknown"}
+                            {hasUnknownCost ? "Not known, purchase cost missing" : "Not known"}
                           </span>
                         ) : (
                           <span className={`font-black ${profit >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                            {fmt(profit)} ({margin !== null ? margin.toFixed(1) : "0.0"}%)
+                            {fmt(profit)} ({roi !== null ? roi.toFixed(1) : "0.0"}%)
                           </span>
                         )}
                       </div>

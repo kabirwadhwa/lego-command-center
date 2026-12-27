@@ -71,3 +71,16 @@ Where:
   * Margin becomes **unavailable/unknown** (\(M = \text{null}\)).
   * The user interface displays explicit warnings rather than showing a fabricated 100% margin or 0.00 profit.
 * Genuinely free items (cost basis = \(0.00\)) and free transactions (fee = \(0.00\)) remain fully supported and are calculated with standard mathematical rules.
+
+---
+
+## Sales performance: profit after VAT and ROI
+
+Used by the Sales performance, Sales and Dashboard pages (`src/services/performance`).
+
+* Revenue: what buyers paid for the sets, VAT included, without shipping, refunds taken off.
+* VAT (estimate at 21%): on the whole price for sets bought on an invoice, whose cost is without VAT. For sets bought under the margin scheme, only on the sale price minus the purchase price. Private stock: none.
+* Profit = revenue - channel fees and shipping - VAT - purchase cost of the sets sold.
+* ROI = profit / purchase cost of the sets sold. Sales without a known cost are in neither.
+* A Shopify, bol or direct sale without a stored cost gets the average cost of the lots bought before it.
+* A lot of 100 pieces or more at EUR 50 or more each is read as a box price typed per piece and left out, with a notice on the page.

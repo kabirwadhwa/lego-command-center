@@ -6,6 +6,7 @@ import prisma, { pool } from "@/lib/prisma";
 
 const now = new Date();
 const iso = (msAgo: number) => new Date(now.getTime() - msAgo).toISOString();
+const MINUTE = 60_000;
 const HOUR = 3600_000;
 
 const order = (over: Partial<BolOrder> = {}, item: Partial<BolOrder["orderItems"][0]> = {}): BolOrder => ({
@@ -179,18 +180,25 @@ describe("runBolSync (mocked bol API)", () => {
     expect(await stock()).toBe(8);
   });
 
-  it("the schedule reads once a week", async () => {
+  it("the schedule reads every 30 minutes", async () => {
     const keys = { id: process.env.BOL_CLIENT_ID, secret: process.env.BOL_CLIENT_SECRET };
     Object.assign(process.env, { BOL_CLIENT_ID: "cid", BOL_CLIENT_SECRET: "csecret" });
     const last = async () => (await prisma.integrationSync.findUniqueOrThrow({ where: { id: "bol" } })).lastSyncAt!.getTime();
-    const setLast = (days: number) => prisma.integrationSync.update({ where: { id: "bol" }, data: { lastSyncAt: new Date(Date.now() - days * 24 * HOUR) } });
+    const setLast = (minutes: number) => prisma.integrationSync.update({ where: { id: "bol" }, data: { lastSyncAt: new Date(Date.now() - minutes * MINUTE) } });
     orders = [];
-    await setLast(6);
+    await setLast(25);
     await bolTick();
-    expect(Date.now() - (await last())).toBeGreaterThan(5 * 24 * HOUR);
-    await setLast(8);
+    expect(Date.now() - (await last())).toBeGreaterThan(24 * MINUTE);
+    await setLast(31);
     await bolTick();
-    expect(Date.now() - (await last())).toBeLessThan(HOUR);
+    expect(Date.now() - (await last())).toBeLessThan(5 * MINUTE);
+    // The next read is due half an hour later, not later than that.
+    await setLast(5);
+    const later = Date.now() + 31 * MINUTE;
+    const clock = jest.spyOn(Date, "now").mockReturnValue(later);
+    await bolTick();
+    clock.mockRestore();
+    expect(Date.now() - (await last())).toBeLessThan(MINUTE);
     for (const [k, v] of [["BOL_CLIENT_ID", keys.id], ["BOL_CLIENT_SECRET", keys.secret]] as const) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;

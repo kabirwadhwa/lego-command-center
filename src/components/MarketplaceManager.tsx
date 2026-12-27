@@ -150,7 +150,7 @@ export default function MarketplaceManager({ initialMarketplaces }: MarketplaceM
       return ["Orders (Sync/Import)", "Inventory Sync", "Real pricing lookup", "Webhooks signature validation"];
     }
     if (id === MarketplaceType.BOL) {
-      return ["Orders (read once a week, or with one click)", "Stock goes down with every order", "Parcel delivery updates", "Phone notifications"];
+      return ["Orders (read every 30 minutes, or with one click)", "Stock goes down with every order", "Parcel delivery updates", "Phone notifications"];
     }
     return ["Orders, fees and payouts from the Orders file", "Phone notification of what changed"];
   };

@@ -68,6 +68,8 @@ export interface BrickLinkScan {
   soldNewAvg: number | null;
   soldNewUnits: number;
   soldUsedAvg?: number | null;
+  /** Why the 6-month sold prices are missing, when they could not be read. */
+  soldError?: string | null;
   storesWithStock: number;
   skippedNonEur: number;
   /** Lots left out because the seller marks them incomplete. */
@@ -124,6 +126,7 @@ export async function scanBrickLink(
     const cached = (await opts.cache?.get(setNumber).catch(() => null)) ?? null;
     let known: BrickLinkFacts;
     let guide: Promise<BrickLinkFacts> | null = null;
+    let soldError: string | null = null;
     if (cached) known = cached;
     else {
       loads++;
@@ -144,7 +147,12 @@ export async function scanBrickLink(
     loads += conditions.length;
     const [pages, facts] = await Promise.all([
       Promise.all(conditions.map((c) => client.fetchListings(known.idItem, c, MAX_LOTS))),
-      guide ? guide.catch(() => known) : known,
+      guide
+        ? guide.catch((err) => {
+            soldError = err instanceof Error ? err.message : String(err);
+            return known;
+          })
+        : known,
     ]);
 
     const listings = pages.flatMap((p) => p.listings);
@@ -205,6 +213,7 @@ export async function scanBrickLink(
       soldNewAvg: facts.soldNewAvg,
       soldNewUnits: facts.soldNewUnits,
       soldUsedAvg: facts.soldUsedAvg,
+      soldError,
       storesWithStock: new Set(listings.map((l) => l.sellerUsername)).size,
       skippedNonEur,
       skippedIncomplete,

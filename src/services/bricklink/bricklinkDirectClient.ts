@@ -287,6 +287,8 @@ export class BrickLinkDirectClient {
     // 1. Parse the 4 pcipgSummaryTable instances:
     // [0] = Sold New, [1] = Sold Used, [2] = Stock New, [3] = Stock Used
     const summaryMatches = [...html.matchAll(/<TABLE[^>]*CLASS=["']?pcipgSummaryTable["']?[^>]*>([\s\S]*?)<\/TABLE>/gi)];
+    // A page without the tables (robot check, half-loaded) is not "never sold".
+    if (!summaryMatches.length && !/unavailable/i.test(html)) throw new Error("BrickLink's price guide did not load");
 
     const parseSummaryTable = (
       tableHtml: string | undefined,

@@ -57,7 +57,7 @@ describe("Shopify live, end to end with a fake store", () => {
   const env = { ...process.env };
   const push = sendPush as jest.Mock;
   const actor = { actorId: "t", actorName: "T" };
-  const store = { qty: 5, orders: [] as any[], hooks: [] as any[], refuseOrders: false };
+  const store = { qty: 5, orders: [] as any[], hooks: [] as any[], refuseOrders: false, tokens: 0 };
   let variantId: string;
 
   const HEAD = ["LotID", "SetNumber", "SetName", "QtyPurchased", "QtySold_LotLine", "QtyRemaining_LotLine", "Ownership", "AvailabilityStatus", "UnitCost"];
@@ -141,7 +141,7 @@ describe("Shopify live, end to end with a fake store", () => {
     variantId = v.variants[0].id;
     global.fetch = (async (url: string, init?: any) => {
       const json = (data: any) => new Response(JSON.stringify(data), { status: 200 });
-      if (String(url).endsWith("/access_token")) return json({ access_token: "tok", expires_in: 86399 });
+      if (String(url).endsWith("/access_token") && ++store.tokens) return json({ access_token: "tok", expires_in: 86399 });
       const { query, variables } = JSON.parse(init.body);
       const page = { hasNextPage: false, endCursor: null };
       if (query.includes("inventorySetQuantities")) {
@@ -170,7 +170,7 @@ describe("Shopify live, end to end with a fake store", () => {
 
   beforeEach(async () => {
     await clean();
-    Object.assign(store, { qty: 5, orders: [], hooks: [], refuseOrders: false });
+    Object.assign(store, { qty: 5, orders: [], hooks: [], refuseOrders: false, tokens: 0 });
     // 11 in the sheet, 5 of them online.
     await sheet(11);
     await runShopifyStoreSync();
@@ -314,7 +314,9 @@ describe("Shopify live, end to end with a fake store", () => {
     expect(await ensureWebhooks()).toContain("ORDERS_CREATE: ");
     expect(store.hooks.map((h) => h.topic)).toEqual(["PRODUCTS_CREATE", "PRODUCTS_UPDATE", "PRODUCTS_DELETE", "INVENTORY_LEVELS_UPDATE"]);
     store.refuseOrders = false;
+    const tokens = store.tokens;
     expect(await ensureWebhooks()).toBe("OK");
+    expect(store.tokens).toBe(tokens + 1); // a permission added in between needs a new token
     expect(await ensureWebhooks()).toBe("OK");
     expect(store.hooks).toHaveLength(6);
     expect(store.hooks.every((h) => h.uri === "https://tool.example/api/webhooks/shopify" && !h.fields.includes("email"))).toBe(true);
@@ -348,6 +350,23 @@ describe("Shopify live, end to end with a fake store", () => {
     expect(await ours()).toBe(9);
     await sheet(9);
     expect(await ours()).toBe(9);
+  });
+
+  it("a catch-up with an end date takes off only the sales before it", async () => {
+    const at = (iso: string, id: number) => ({ ...order(), id: `gid://shopify/Order/${id}`, name: `#BW${id}`, createdAt: iso });
+    store.orders = [
+      at("2026-10-04T08:00:00Z", 9211),
+      at("2026-11-30T04:07:09Z", 9212),
+      at("2026-11-30T04:07:10Z", 9213),
+      at("2026-12-05T10:00:00Z", 9214),
+    ];
+    await prisma.integrationSync.create({
+      data: { id: "shopify-catch-up", lastSyncAt: new Date("2026-10-01T00:00:00Z"), lastOrderSyncAt: new Date("2026-11-30T04:07:10Z") },
+    });
+    await runShopifyStoreSync();
+    await runShopifyStoreSync();
+    expect(await ours()).toBe(9);
+    expect(await pending()).toBe(-2);
   });
 
   it("deleting a product on Shopify leaves our stock alone", async () => {

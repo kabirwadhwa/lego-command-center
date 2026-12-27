@@ -13,6 +13,7 @@ import { AlertSeverity, AlertType, EventStatus, MarketplaceType } from "@prisma/
 import prisma from "@/lib/prisma";
 import { sendPush } from "@/services/notifications/pushService";
 import { shopifyEnvConfigured } from "./factory";
+import { forgetShopifyAccessToken } from "./shopify";
 import { withShopifyLock } from "./shopifyLock";
 import { checkStockDiscrepancies, markLiveChange } from "./shopifyStock";
 import {
@@ -225,6 +226,7 @@ export async function ensureWebhooks(): Promise<string> {
         refused.push(`${topic}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    if (refused.length) forgetShopifyAccessToken();
     status = refused.length ? refused.join(" | ").slice(0, 900) : "OK";
   } catch (err) {
     status = (err instanceof Error ? err.message : String(err)).slice(0, 900);

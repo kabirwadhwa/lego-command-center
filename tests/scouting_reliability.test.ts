@@ -193,7 +193,11 @@ it("stops asking Bright Data in a scan once it refuses the key", async () => {
   expect(unlockerBudget.remaining).toBe(0);
 });
 
-it("an account without a Web Unlocker is served by the Fetch API, also when the answer comes later", async () => {
+it.each([
+  ["Customer not found", 401, {}],
+  ["", 403, { "x-brd-error": "Access denied: zone_not_found" }], // what the live account answers
+  ['zone "web_unlocker1" not found', 400, {}],
+])("an account without a Web Unlocker (%s, HTTP %i) is served by the Fetch API, also when the answer comes later", async (body, status, headers) => {
   jest.resetModules();
   process.env.SCRAPER_API_KEY = "k";
   const { fetchViaUnlocker: load } = await import("@/services/scouting/pageVerify");
@@ -201,7 +205,7 @@ it("an account without a Web Unlocker is served by the Fetch API, also when the 
   let answer: () => Response = () => Response.json([{ page_html: '{"returnCode":0}' }]);
   const fetcher = (async (u: string, init?: RequestInit) => {
     calls.push(u.replace("https://api.brightdata.com", "").split("?")[0]);
-    if (u.endsWith("/request")) return new Response("Customer not found", { status: 401 });
+    if (u.endsWith("/request")) return new Response(body, { status, headers });
     if (u.includes("/snapshot/s_1")) return Response.json([{ page_html: "<html>late</html>" }]);
     expect(JSON.parse(String(init?.body))).toEqual({ input: [{ url: "https://x.nl/a", country: "BE" }] });
     return answer();

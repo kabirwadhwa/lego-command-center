@@ -432,7 +432,7 @@ const FETCH_API_MAX_MS = 150_000;
 let useFetchApiUntil = 0;
 
 /** The account has no Web Unlocker: no zone with this name, or no access to the product. */
-const noUnlocker = (r: UnlockerResult) => !r.ok && (r.status === 401 || /\bzone\b.*not found|customer not found/i.test(r.error ?? ""));
+const noUnlocker = (r: UnlockerResult) => !r.ok && (r.status === 401 || /zone.*not[ _]found|customer not found/i.test(r.error ?? ""));
 
 /**
  * Loads a page through Bright Data (residential IPs, real browser fingerprint,

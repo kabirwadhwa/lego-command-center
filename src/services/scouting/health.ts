@@ -35,7 +35,10 @@ export async function testConnections(fetcher: typeof fetch = fetch): Promise<Co
       if (!client) throw new Error(NON_EU_PRICES_ERROR);
       const item = await client.resolveItem(PROBE_SET, "SET");
       if (!item) throw new Error("BrickLink answered without a result");
-      return `Works, read as a buyer in Belgium${viaUnlocker ? " through Bright Data" : ""}`;
+      // Also proves that prices come with VAT: throws when BrickLink sees a buyer outside the EU.
+      await client.fetchListings(item.idItem, "N", 25);
+      if (viaUnlocker) await addUsage({ unlockerLoads: 1 + client.repeats });
+      return `Works, prices with VAT as a buyer in the EU sees them${viaUnlocker ? " through Bright Data" : ""}`;
     }),
     check("Shop search (Brave)", async () => {
       const key = process.env.BRAVE_SEARCH_API_KEY?.trim();

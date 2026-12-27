@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
-import { runSheetSync, recordSyncFailure } from "./applySync";
+import { checkStockDiscrepancies } from "@/services/marketplace/shopifyStock";
+import { runSheetSync, recordSyncFailure, sheetHash } from "./applySync";
 import { fetchSheetTabs } from "./sources";
 
 let running = false;
@@ -13,6 +14,11 @@ export async function maybeAutoSync(): Promise<void> {
     if (cfg.lastSyncAt && Date.now() - cfg.lastSyncAt.getTime() < cfg.autoSyncMinutes * 60_000) return;
     running = true;
     const tabs = await fetchSheetTabs();
+    if (cfg.lastHash && cfg.lastHash === sheetHash(tabs)) {
+      await prisma.sheetSync.update({ where: { id: "default" }, data: { lastSyncAt: new Date(), lastStatus: "OK" } });
+      await checkStockDiscrepancies();
+      return;
+    }
     await runSheetSync({ ...tabs, zeroMissing: cfg.zeroMissing, actorId: "SYSTEM", actorName: "Auto sheet sync" });
   } catch (err) {
     await recordSyncFailure(err instanceof Error ? err.message : String(err)).catch(() => {});

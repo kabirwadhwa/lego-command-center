@@ -44,7 +44,7 @@ export function formatOffer(o: AlertOffer): string {
   const why = o.why === "PRICE_DROP" && o.previousPrice ? `price drop from ${eur(o.previousPrice)}` : "new";
   return [
     `${o.verdict} · ${o.setNumber}${o.name ? ` ${o.name}` : ""}`,
-    `${eur(o.askPrice)} at ${o.seller ?? "?"}${o.country ? ` (${o.country})` : ""} via ${o.source === "BRICKLINK" ? "BrickLink" : "web"} — ${why}`,
+    `${eur(o.askPrice)} at ${o.seller ?? "?"}${o.country ? ` (${o.country})` : ""} via ${o.source === "BRICKLINK" ? "BrickLink" : o.source === "ADS" ? "private ad" : "web"} — ${why}`,
     `ref ${eur(o.referencePrice)} · ${o.discountPct !== null ? `${o.discountPct.toFixed(1)}% under` : "—"} · profit/unit ${eur(o.expectedProfit)} · ${o.confidence} confidence`,
     o.url ?? "",
   ]

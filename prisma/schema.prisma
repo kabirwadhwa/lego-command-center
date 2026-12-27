@@ -672,7 +672,7 @@ model ScoutItem {
   setNumber         String
   name              String?
   imageUrl          String?
-  source            String // BRICKLINK | WEB
+  source            String // BRICKLINK | WEB | ADS
   seller            String?
   host              String?
   country           String?

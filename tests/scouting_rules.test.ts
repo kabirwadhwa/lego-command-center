@@ -12,6 +12,7 @@ jest.mock("@/services/scouting/sources", () => ({
   })),
   scanWeb: jest.fn(async () => ({ offers: [], unverified: [], queries: 3, pagesChecked: 0, aiChecked: 0, unlockerUsed: 0, unlockerEnabled: false, error: null })),
 }));
+jest.mock("@/services/scouting/classifieds", () => ({ scanAds: jest.fn(async () => ({ offers: [], unverified: [], sites: [] })) }));
 jest.mock("@/services/pricing/setFacts/setFactsService", () => ({
   lookupSet: jest.fn(async () => ({
     setNumber: "88801-1", input: "88801", name: "Rule test set", theme: "Test", subtheme: null, year: 2021, pieces: 100,

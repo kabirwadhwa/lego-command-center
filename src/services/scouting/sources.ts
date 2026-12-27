@@ -17,6 +17,9 @@
  *    re-reads the page as a second check. Pages that block automated access,
  *    no longer exist, or sell something else are not priced; they are listed
  *    with the reason so nothing is hidden.
+ *
+ *  Marktplaats and 2dehands
+ *    Their own search is read directly, see classifieds.ts.
  */
 
 import { BrickLinkDirectClient } from "@/services/bricklink/bricklinkDirectClient";
@@ -27,7 +30,10 @@ import { lotWarnings } from "./listingText";
 import type { BrickLinkDirectItem, BrickLinkDirectListing } from "@/services/bricklink/bricklinkDirectClient";
 
 export interface RawOffer {
-  source: "BRICKLINK" | "WEB";
+  /** ADS = Marktplaats / 2dehands, see classifieds.ts. */
+  source: "BRICKLINK" | "WEB" | "ADS";
+  /** Number of the ad: one seller label stands for many ads. */
+  lotId?: string;
   seller: string;
   host: string | null;
   country: string | null;
@@ -273,7 +279,7 @@ const NOT_SHOPS = [
   "brickowl.com", // converts prices to the visitor's currency
   "bricksetforyou", "clickmybrick", "brick-it.be", "bricksverhuur", "huurjebricks", "blokjeshuren", "blokkenhuren", "brickfun.be", // rentals
   "pricewatch", "prijsvergelijk", "preisvergleich", "ledenicheur", "dealabs", "mydealz", "pepper.com", "camelcamelcamel", "keepa.com",
-  "marktplaats.", "2dehands.", "2ememain.", "kleinanzeigen.", "vinted.", "leboncoin.", "pricecharting.", // private ads and price lists
+  "marktplaats.", "2dehands.", "2ememain.", "kleinanzeigen.", "vinted.", "leboncoin.", "pricecharting.", // private ads (Marktplaats and 2dehands: classifieds.ts) and price lists
   "amazon.", "ebay.com", "ebay.co.uk", // no readable price for us, or not priced in EUR: each would still cost a paid load
   "walmart.com", "target.com", "bestbuy.com", // do not deliver to the EU
 ];

@@ -132,6 +132,7 @@ async function scanOne(
   sum.offersSeen += res.offers.length;
   if (res.brickLink.error) sum.errors.push(`${setNumber}: ${res.brickLink.error}`);
   if (res.web.error) sum.errors.push(`${setNumber}: ${res.web.error}`);
+  for (const s of res.ads) if (s.error) sum.errors.push(`${setNumber}: ${s.error}`);
 
   const seen = new Map(res.offers.map((o) => [o.fingerprint, o]));
   const good = res.offers.filter((o) => qualifies(o, st));
@@ -185,6 +186,12 @@ async function scanOne(
       if (useBrickLink && !res.brickLink.error && covered) await markGone(it, "lot no longer listed on BrickLink", sum);
       continue;
     }
+    if (it.source === "ADS") {
+      // Every ad for the set was read: a missing one was sold, reserved or taken down.
+      const site = res.ads.find((s) => s.host === it.host);
+      if (site?.complete && !site.error) await markGone(it, "ad reserved, sold or taken down", sum);
+      continue;
+    }
     // Web: search results vary, so absence proves nothing — re-check the page itself.
     if (!it.url) continue;
     const anchor = Math.max(res.facts.rrp ?? 0, res.facts.currentValueNew ?? 0);
@@ -212,7 +219,7 @@ async function scanOne(
   const best = [...good].sort((a, b) => a.askPrice - b.askPrice)[0] ?? null;
   const hours = tierHours(tier, st);
   // Nothing could be read at all: try again soon instead of waiting a full interval.
-  const failed = (!!res.brickLink.error || !useBrickLink) && res.web.pagesChecked === 0;
+  const failed = (!!res.brickLink.error || !useBrickLink) && res.web.pagesChecked === 0 && !res.ads.some((s) => !s.error);
   await prisma.radarSet.update({
     where: { setNumber },
     data: {
@@ -223,6 +230,7 @@ async function scanOne(
       lastScanSummary: [
         `${res.offers.length} offers, ${good.length} pass the rules`,
         `${res.web.pagesChecked} shop pages checked${res.web.discovered ? "" : maySearch ? " (known shops)" : " (known shops; no search, daily Brave budget used)"}`,
+        ...res.ads.map((s) => (s.error ? s.error : `${s.adsRead} ${s.site} ads`)),
         useBrickLink ? (res.brickLink.error ? `BrickLink: ${res.brickLink.error}` : `${res.brickLink.storesWithStock} BrickLink stores`) : "BrickLink skipped (daily unblocker budget)",
       ].join(" · "),
       bestPrice: best?.askPrice ?? null,

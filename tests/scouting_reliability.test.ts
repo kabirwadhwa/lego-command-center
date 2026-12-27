@@ -353,7 +353,11 @@ describe("judging an offer", () => {
 
   it("disagreeing sources: the lowest counts; a confirmed value beats an outlier", () => {
     expect(pickReference({ brickEconomyNew: 600, brickLinkSoldNew: 300, ourAvgSale: null })).toMatchObject({ price: 300, agreeing: 1, basis: expect.stringMatching(/disagree/) });
-    expect(pickReference({ brickEconomyNew: 900, brickLinkSoldNew: 600, ourAvgSale: 580 })).toMatchObject({ price: 600, agreeing: 2 });
+    expect(pickReference({ brickEconomyNew: 900, brickLinkSoldNew: 600, ourAvgSale: 580 })).toMatchObject({ price: 580, agreeing: 2 });
+    // 75192, live: valued at 824 while it really sells for 678. A lot at 680 is no deal.
+    const falcon = pickReference({ brickEconomyNew: 824.43, brickLinkSoldNew: 678.39, ourAvgSale: null });
+    expect(falcon).toMatchObject({ price: 678.39, agreeing: 2 });
+    expect(evaluateOffer({ ...offer, askPrice: 680 }, falcon, ctx).verdict).toBe("PASS");
   });
 
   it("a warning or no need to buy is never a BUY; stated delivery counts", () => {

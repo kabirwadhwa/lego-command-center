@@ -29,9 +29,10 @@ export interface Reference {
 }
 
 /**
- * Picks the selling reference: BrickEconomy, else BrickLink sold, else our own
- * sales — the first one that another source confirms. When the sources
- * disagree, the lowest is used so a wrong value cannot turn a bad deal into a BUY.
+ * Picks the selling reference out of BrickEconomy, BrickLink sold and our own
+ * sales: the lowest of the sources that confirm each other. "Confirm" allows 25%
+ * between them, more than the margin of most deals, so the higher one could make
+ * a profit out of nothing. When all disagree, the lowest is used as well.
  */
 export function pickReference(r: ReferencePrices, condition: "new" | "used" = "new"): Reference {
   const candidates: Array<[number | null, string]> = [
@@ -41,10 +42,13 @@ export function pickReference(r: ReferencePrices, condition: "new" | "used" = "n
   ];
   const known = candidates.filter((c): c is [number, string] => c[0] !== null && c[0] > 0);
   if (known.length === 0) return { price: null, basis: "No reference price", agreeing: 0 };
-  const agreeWith = (price: number) => known.filter(([p]) => Math.abs(p - price) / price <= 0.25).length;
-  const confirmed = known.find(([p]) => agreeWith(p) >= 2);
-  if (confirmed) return { price: confirmed[0], basis: confirmed[1], agreeing: agreeWith(confirmed[0]) };
-  const [price, basis] = known.reduce((a, b) => (b[0] < a[0] ? b : a));
+  const lowest = (list: typeof known) => list.reduce((a, b) => (b[0] < a[0] ? b : a));
+  const confirmed = known.map(([price]) => known.filter(([p]) => Math.abs(p - price) / price <= 0.25)).find((group) => group.length >= 2);
+  if (confirmed) {
+    const [price, basis] = lowest(confirmed);
+    return { price, basis, agreeing: confirmed.length };
+  }
+  const [price, basis] = lowest(known);
   return { price, basis: known.length > 1 ? `${basis} — lowest, the sources disagree` : basis, agreeing: 1 };
 }
 

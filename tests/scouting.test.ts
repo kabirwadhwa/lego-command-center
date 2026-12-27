@@ -24,13 +24,13 @@ describe("price + match parsing", () => {
 
 describe("evaluation", () => {
   const ctx = { stock: 1, inbound: 0, sold90d: 9 };
-  it("takes BrickEconomy first and counts agreeing sources", () => {
+  it("takes the lowest of the agreeing sources", () => {
     const r = pickReference({ brickEconomyNew: 600, brickLinkSoldNew: 580, ourAvgSale: 900 });
-    expect(r).toEqual({ price: 600, basis: "BrickEconomy value (new)", agreeing: 2 });
+    expect(r).toEqual({ price: 580, basis: "BrickLink 6-month sold average (new)", agreeing: 2 });
     expect(pickReference({ brickEconomyNew: null, brickLinkSoldNew: null, ourAvgSale: 90 }).basis).toBe("Our average sale price");
   });
   it("BUY under max buy price, with quantity from velocity", () => {
-    const ref = pickReference({ brickEconomyNew: 600, brickLinkSoldNew: 590, ourAvgSale: null });
+    const ref = pickReference({ brickEconomyNew: 600, brickLinkSoldNew: 610, ourAvgSale: null });
     const e = evaluateOffer({ askPrice: 400, currency: "EUR", priceFrom: "LISTING", exactMatch: true, quantityAvailable: 10 }, ref, ctx);
     // Shopify: 600 * (1 - 0.029) - 0.30 = 582.30 net; max buy = 582.30 - 120 = 462.30
     expect(e.netResale).toBe(582.3);

@@ -4,6 +4,7 @@ import { ActorType, InventoryTransactionType, Prisma } from "@prisma/client";
 import {
   Grid,
   LotLine,
+  SaleLine,
   SyncIssue,
   channelToMarketplace,
   parseEnrichment,
@@ -63,6 +64,118 @@ function chunk<T>(arr: T[], n: number): T[][] {
 /** Same content, same fingerprint: lets the automatic sync skip a sheet nobody touched. */
 export function sheetHash(input: { lots: Grid; sales?: Grid | null; enrichment?: Grid | null }): string {
   return createHash("sha256").update(JSON.stringify([input.lots, input.sales ?? null, input.enrichment ?? null])).digest("hex");
+}
+
+/** Rebuilds the sheet's sales history. Never touches stock: the sheet's lots already net out sales. */
+async function replaceSheetSales(
+  tx: Prisma.TransactionClient,
+  lines: SaleLine[],
+  ctx: { lotOwner: Map<string, string>; variantId: (setKey: string) => string; accountFor: (l: { ownership: string }) => string; issues: SyncIssue[] }
+): Promise<{ sales: number; lines: number }> {
+  const old = await tx.sale.findMany({ where: { externalOrderId: { startsWith: "SHEET:" } }, select: { id: true } });
+  const oldIds = old.map((s) => s.id);
+  for (const part of chunk(oldIds, 1000)) {
+    await tx.saleItem.deleteMany({ where: { saleId: { in: part } } });
+    await tx.sale.deleteMany({ where: { id: { in: part } } });
+  }
+  const groups = new Map<string, SaleLine[]>();
+  for (const s of lines) {
+    if (!s.setKey) {
+      ctx.issues.push({ tab: "SALES", row: s.row, ref: s.saleId, message: "No set number: sale line skipped." });
+      continue;
+    }
+    // One SaleID can hold a whole quarter of marketplace orders: the order number keeps them apart.
+    const k = [s.saleId, s.saleDate?.toISOString().slice(0, 10) ?? "nodate", s.channel ?? "", ...(s.orderRef ? [s.orderRef] : [])].join("|");
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k)!.push(s);
+  }
+  const sales: Prisma.SaleCreateManyInput[] = [];
+  const saleItems: Prisma.SaleItemCreateManyInput[] = [];
+  for (const [k, ls] of groups) {
+    const id = randomUUID();
+    const gross = ls.reduce((a, s) => a + s.qty * s.unitPrice, 0);
+    const fees = ls.reduce((a, s) => a + s.fees, 0);
+    const ship = ls.reduce((a, s) => a + s.shippingCost, 0);
+    const net = ls.every((s) => s.netRevenue !== null) ? ls.reduce((a, s) => a + (s.netRevenue ?? 0), 0) : gross - fees - ship;
+    sales.push({
+      id,
+      marketplaceId: channelToMarketplace(ls[0].channel),
+      externalOrderId: `SHEET:${k}`,
+      saleDate: ls[0].saleDate ?? new Date(),
+      status: "COMPLETED",
+      grossRevenue: new Prisma.Decimal(gross.toFixed(2)),
+      marketplaceFees: new Prisma.Decimal(fees.toFixed(2)),
+      shippingCost: new Prisma.Decimal(ship.toFixed(2)),
+      netRevenue: new Prisma.Decimal(net.toFixed(2)),
+      notes: [`Sheet sale ${ls[0].saleId}`, ls[0].channel, ls[0].orderRef, ls[0].buyer ?? ls[0].notes].filter(Boolean).join(" · "),
+    });
+    for (const s of ls) {
+      const own = (s.lotId && ctx.lotOwner.get(s.lotId)) || "COMPANY";
+      saleItems.push({
+        saleId: id,
+        productVariantId: ctx.variantId(s.setKey!),
+        inventoryAccountId: ctx.accountFor({ ownership: own }),
+        quantity: s.qty,
+        unitSalePrice: new Prisma.Decimal(s.unitPrice.toFixed(2)),
+        unitCostAtSale: s.unitCost !== null ? new Prisma.Decimal(s.unitCost.toFixed(2)) : null,
+        lineRevenue: new Prisma.Decimal((s.qty * s.unitPrice).toFixed(2)),
+      });
+    }
+  }
+  for (const part of chunk(sales, 500)) await tx.sale.createMany({ data: part });
+  for (const part of chunk(saleItems, 500)) await tx.saleItem.createMany({ data: part });
+  return { sales: sales.length, lines: saleItems.length };
+}
+
+/** After the sheet's sales changed: match the channels' own orders to them and settle stock. */
+async function relinkChannels(): Promise<void> {
+  await rebuildCatawikiSales().catch((err) => console.error("[catawiki] relink after sheet sync failed:", err));
+  for (const channel of ["SHOPIFY", "BOL"] as const) {
+    await linkSalesToSheet(channel).catch((err) => console.error(`[${channel}] relink after sheet sync failed:`, err));
+  }
+  await updateChannelStock().catch((err) => console.error("[channel stock] after sheet sync failed:", err));
+}
+
+/** A file with only the SALES tab: refreshes the sales history and leaves lots and stock as they are. */
+export async function importSheetSales(input: { sales: Grid; source: string; actorId: string; actorName: string }): Promise<{ sales: number; lines: number; issues: SyncIssue[] }> {
+  const { lines, issues } = parseSales(input.sales);
+  if (lines.length === 0) throw new Error("SALES tab has no usable lines. Nothing was changed.");
+  const done = await prisma.$transaction(
+    async (tx) => {
+      await lockStockSources(tx);
+      const company = await canonicalAccount(tx, "COMPANY", "Vervliet Enterprises");
+      const personal = await canonicalAccount(tx, "PERSONAL", "Private");
+      const keys = [...new Set(lines.map((l) => l.setKey).filter((k): k is string => !!k))];
+      const variants = await tx.productVariant.findMany({ where: { sku: { in: keys.map(sheetSku) } }, select: { id: true, sku: true } });
+      const bySku = new Map(variants.map((v) => [v.sku, v.id]));
+      const unknown = keys.filter((k) => !bySku.has(sheetSku(k)));
+      if (unknown.length) throw new Error(`Not in the inventory yet: ${unknown.slice(0, 10).join(", ")}. Import the whole sheet first. Nothing was changed.`);
+      const lots = await tx.purchase.findMany({
+        where: { source: "SHEET", externalRef: { not: null } },
+        select: { externalRef: true, items: { select: { inventoryAccountId: true }, orderBy: { externalRef: "asc" } } },
+      });
+      const result = await replaceSheetSales(tx, lines, {
+        lotOwner: new Map(lots.map((l) => [l.externalRef!, l.items.at(-1)?.inventoryAccountId === personal.id ? "PRIVATE" : "COMPANY"])),
+        variantId: (k) => bySku.get(sheetSku(k))!,
+        accountFor: (l) => (l.ownership === "PRIVATE" ? personal.id : company.id),
+        issues,
+      });
+      await tx.auditLog.create({
+        data: {
+          actorType: ActorType.SYSTEM,
+          actorId: input.actorId,
+          actorName: input.actorName,
+          action: "SHEET_SALES_IMPORT",
+          details: `Sheet sales only (${input.source}): ${result.sales} sales, ${result.lines} lines. Lots and stock not changed.`,
+        },
+      });
+      return result;
+    },
+    { timeout: 120_000, maxWait: 20_000 }
+  );
+  await relinkChannels();
+  await markLiveChange();
+  return { ...done, issues };
 }
 
 /**
@@ -387,61 +500,14 @@ export async function runSheetSync(input: {
       let salesImported = 0;
       let saleLinesImported = 0;
       if (input.sales) {
-        const old = await tx.sale.findMany({ where: { externalOrderId: { startsWith: "SHEET:" } }, select: { id: true } });
-        const oldIds = old.map((s) => s.id);
-        for (const part of chunk(oldIds, 1000)) {
-          await tx.saleItem.deleteMany({ where: { saleId: { in: part } } });
-          await tx.sale.deleteMany({ where: { id: { in: part } } });
-        }
-        const lotOwner = new Map(lines.map((l) => [l.lotId, l.ownership]));
-        const groups = new Map<string, typeof salesParsed.lines>();
-        for (const s of salesParsed.lines) {
-          if (!s.setKey) {
-            issues.push({ tab: "SALES", row: s.row, ref: s.saleId, message: "No set number: sale line skipped." });
-            continue;
-          }
-          // One SaleID can hold a whole quarter of marketplace orders: the order number keeps them apart.
-          const k = [s.saleId, s.saleDate?.toISOString().slice(0, 10) ?? "nodate", s.channel ?? "", ...(s.orderRef ? [s.orderRef] : [])].join("|");
-          if (!groups.has(k)) groups.set(k, []);
-          groups.get(k)!.push(s);
-        }
-        const sales: Prisma.SaleCreateManyInput[] = [];
-        const saleItems: Prisma.SaleItemCreateManyInput[] = [];
-        for (const [k, ls] of groups) {
-          const id = randomUUID();
-          const gross = ls.reduce((a, s) => a + s.qty * s.unitPrice, 0);
-          const fees = ls.reduce((a, s) => a + s.fees, 0);
-          const ship = ls.reduce((a, s) => a + s.shippingCost, 0);
-          const net = ls.every((s) => s.netRevenue !== null) ? ls.reduce((a, s) => a + (s.netRevenue ?? 0), 0) : gross - fees - ship;
-          sales.push({
-            id,
-            marketplaceId: channelToMarketplace(ls[0].channel),
-            externalOrderId: `SHEET:${k}`,
-            saleDate: ls[0].saleDate ?? new Date(),
-            status: "COMPLETED",
-            grossRevenue: new Prisma.Decimal(gross.toFixed(2)),
-            marketplaceFees: new Prisma.Decimal(fees.toFixed(2)),
-            shippingCost: new Prisma.Decimal(ship.toFixed(2)),
-            netRevenue: new Prisma.Decimal(net.toFixed(2)),
-            notes: [`Sheet sale ${ls[0].saleId}`, ls[0].channel, ls[0].orderRef, ls[0].buyer ?? ls[0].notes].filter(Boolean).join(" · "),
-          });
-          for (const s of ls) {
-            const own = (s.lotId && lotOwner.get(s.lotId)) || "COMPANY";
-            saleItems.push({
-              saleId: id,
-              productVariantId: variantId(s.setKey!),
-              inventoryAccountId: own === "PRIVATE" ? personal.id : company.id,
-              quantity: s.qty,
-              unitSalePrice: new Prisma.Decimal(s.unitPrice.toFixed(2)),
-              unitCostAtSale: s.unitCost !== null ? new Prisma.Decimal(s.unitCost.toFixed(2)) : null,
-              lineRevenue: new Prisma.Decimal((s.qty * s.unitPrice).toFixed(2)),
-            });
-          }
-        }
-        for (const part of chunk(sales, 500)) await tx.sale.createMany({ data: part });
-        for (const part of chunk(saleItems, 500)) await tx.saleItem.createMany({ data: part });
-        salesImported = sales.length;
-        saleLinesImported = saleItems.length;
+        const done = await replaceSheetSales(tx, salesParsed.lines, {
+          lotOwner: new Map(lines.map((l) => [l.lotId, l.ownership])),
+          variantId,
+          accountFor,
+          issues,
+        });
+        salesImported = done.sales;
+        saleLinesImported = done.lines;
       }
 
       // ---- 7. Summary ----
@@ -494,14 +560,7 @@ export async function runSheetSync(input: {
     { timeout: 300_000, maxWait: 20_000 }
   );
 
-  // Lots and sheet sales were just rebuilt: link the Catawiki sales to them again.
-  await rebuildCatawikiSales().catch((err) => console.error("[catawiki] relink after sheet sync failed:", err));
-
-  for (const channel of ["SHOPIFY", "BOL"] as const) {
-    await linkSalesToSheet(channel).catch((err) => console.error(`[${channel}] relink after sheet sync failed:`, err));
-  }
-
-  await updateChannelStock().catch((err) => console.error("[channel stock] after sheet sync failed:", err));
+  await relinkChannels();
 
   summary.durationMs = Date.now() - started;
   await prisma.sheetSync.upsert({

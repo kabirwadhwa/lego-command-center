@@ -5,7 +5,7 @@ import { UserRole } from "@prisma/client";
 import { checkRole } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { Grid } from "@/services/sheetSync/parse";
-import { runSheetSync, recordSyncFailure } from "@/services/sheetSync/applySync";
+import { importSheetSales, runSheetSync, recordSyncFailure } from "@/services/sheetSync/applySync";
 import { extractSpreadsheetId, fetchSheetTabs } from "@/services/sheetSync/sources";
 
 function refresh() {
@@ -74,5 +74,23 @@ export async function importWorkbookRowsAction(params: { fileName: string; lots:
     const msg = err instanceof Error ? err.message : "Import failed.";
     await recordSyncFailure(msg);
     return { success: false as const, error: msg };
+  }
+}
+
+/** A file with only the SALES tab. Lots and stock stay as they are. */
+export async function importSheetSalesAction(params: { fileName: string; sales: Grid }) {
+  const user = await checkRole([UserRole.ADMIN]);
+  try {
+    if (!Array.isArray(params.sales) || params.sales.length < 2) throw new Error("The file has no SALES tab.");
+    const r = await importSheetSales({
+      sales: params.sales,
+      source: `File upload: ${String(params.fileName).slice(0, 120)}`,
+      actorId: user.id,
+      actorName: user.name,
+    });
+    refresh();
+    return { success: true as const, sales: r.sales, lines: r.lines };
+  } catch (err) {
+    return { success: false as const, error: err instanceof Error ? err.message : "Import failed. Nothing was changed." };
   }
 }

@@ -1,7 +1,7 @@
 import { prisma, pool } from "@/lib/prisma";
 import { parseNumber, parseDate, normaliseSetNumber, parseLots } from "@/services/sheetSync/parse";
 import { putAway } from "@/services/locationService";
-import { runSheetSync, sheetSku } from "@/services/sheetSync/applySync";
+import { importSheetSales, runSheetSync, sheetSku } from "@/services/sheetSync/applySync";
 import { parseCsv, toCsvUrl, extractSpreadsheetId } from "@/services/sheetSync/sources";
 
 const H = ["LotID", "SetNumber", "SetName", "QtyPurchased", "PurchaseDate", "Supplier", "UnitCost", "VAT_Regime        ", "Invoice", "CapitalRole      ", "Location", "AvailabilityStatus ", "Ownership", "QtySold_LotLine", "QtyRemaining_LotLine", "Notes"];
@@ -84,6 +84,26 @@ describe("runSheetSync", () => {
     ["T-1", 77772, "Test set two", 2, 46000, "Supp", 30, "INVOICE", null, null, null, "AVAILABLE", "PRIVATE", 0, 2, null],
     ["T-2", 77773, "Test set three", 3, 46001, "Supp", 40, "MARGIN", null, null, null, "DELIVERY", "COMPANY", 0, 3, null],
   ];
+
+  test("a file with only sales refreshes the sales and leaves lots and stock alone", async () => {
+    const SH = ["SaleID", "SaleDate", "Channel", "OrderRef", "SetNumber", "LotID", "QtySold", "UnitSalePrice", "UnitCost"];
+    const sale = (order: number, set: number) => ["2026-CW-Q2", "2026-04-15", "Catawiki - Q2 2026", order, set, null, 1, 50, 20];
+    const sales = [SH, sale(46288121, 77771), sale(46288121, 77772), sale(46334583, 77771)];
+    const sheetSales = () =>
+      prisma.sale.findMany({ where: { externalOrderId: { startsWith: "SHEET:" } }, select: { externalOrderId: true, items: { select: { quantity: true } } }, orderBy: { externalOrderId: "asc" } });
+    await runSheetSync({ lots: lots(base), sales, source: "test", zeroMissing: false, ...actor });
+    const full = await sheetSales();
+    expect(full.map((s) => s.items.length)).toEqual([2, 1]);
+    const stock = [await qty("77771", "COMPANY"), await qty("77772", "PERSONAL")];
+    expect(await importSheetSales({ sales, source: "test", ...actor })).toMatchObject({ sales: 2, lines: 3 });
+    expect(await sheetSales()).toEqual(full);
+    expect([await qty("77771", "COMPANY"), await qty("77772", "PERSONAL")]).toEqual(stock);
+    expect(await prisma.purchase.count({ where: { source: "SHEET" } })).toBe(2);
+    await expect(importSheetSales({ sales: [SH, sale(1, 7777999)], source: "test", ...actor })).rejects.toThrow("Not in the inventory yet");
+    expect(await sheetSales()).toEqual(full);
+    await prisma.saleItem.deleteMany({ where: { sale: { externalOrderId: { startsWith: "SHEET:" } } } });
+    await prisma.sale.deleteMany({ where: { externalOrderId: { startsWith: "SHEET:" } } });
+  });
 
   test("mirrors stock per owner, pending deliveries, idempotent", async () => {
     const s = await runSheetSync({ lots: lots(base), source: "test", zeroMissing: false, ...actor });

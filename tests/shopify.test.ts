@@ -265,10 +265,18 @@ describe("Shopify live, end to end with a fake store", () => {
   it("sheet is newer and disagrees: the sheet wins and an alert is sent", async () => {
     store.qty = 4;
     await stockChanged();
-    await sheet(21, 21);
+    await sheet(21, 21); // ten more were bought: the sold one stays off
+    expect(await ours()).toBe(20);
+    expect(await pending()).toBe(-1);
+    push.mockClear();
+    await sheet(20, 21);
+    expect(await ours()).toBe(20);
+    store.qty = 3;
+    await stockChanged();
+    await sheet(21, 21); // the sheet takes a sale back
     expect(await ours()).toBe(21);
     const [a] = await openAlerts();
-    expect(a.message).toContain("went from 11 to 21 after Shopify changed by -1");
+    expect(a.message).toContain("went from 20 to 21 after online sales or changes of -1");
     expect(push).toHaveBeenCalledWith(expect.objectContaining({ title: "Stock does not match", url: "/alerts" }));
   });
 

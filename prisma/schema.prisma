@@ -314,6 +314,8 @@ model CatawikiObject {
   payoutDate         DateTime?
   paidOut            Boolean   @default(false)
   manualSets         String?   // Set numbers typed by a person: "75192" or "60404, 60386"
+  fileTime           DateTime? // Export time of the file that last updated this row
+  stock              Json?     // What this sale did to our stock: see services/catawiki/catawikiStock.ts
   firstSeenAt        DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 

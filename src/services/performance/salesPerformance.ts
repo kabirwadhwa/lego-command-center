@@ -207,7 +207,7 @@ export async function loadStock(): Promise<Map<string, StockLevel>> {
 }
 
 /** Catawiki against the inventory and the sheet: what does not add up. */
-export async function loadCatawikiChecks(stock: Map<string, StockLevel>) {
+export async function loadCatawikiChecks() {
   const [objects, sales, sheetOnly, lastImport, products] = await Promise.all([
     prisma.catawikiObject.findMany({ orderBy: { auctionEnd: "desc" } }),
     prisma.sale.findMany({
@@ -227,20 +227,7 @@ export async function loadCatawikiChecks(stock: Map<string, StockLevel>) {
     .filter((o) => !itemsOf.get(o.objectNumber)?.length)
     .map((o) => ({ objectNumber: o.objectNumber, title: o.title, bid: Number(o.bid), sets: readTitle(o.title, (s) => known.has(s)).sets }));
 
-  const missing = new Map<string, { setNumber: string; name: string; sold: number; stock: number }>();
-  let notInSheet = 0;
-  for (const o of sold) {
-    if (inSheet.has(o.objectNumber)) continue;
-    notInSheet++;
-    for (const i of itemsOf.get(o.objectNumber) ?? []) {
-      const p = i.productVariant.product;
-      const left = stock.get(p.id)?.quantity ?? 0;
-      if (left <= 0) continue;
-      const m = missing.get(p.id) ?? { setNumber: p.setNumber, name: p.name, sold: 0, stock: left };
-      m.sold += i.quantity;
-      missing.set(p.id, m);
-    }
-  }
+  const notInSheet = sold.filter((o) => !inSheet.has(o.objectNumber)).length;
 
   // Usually the price of a whole box, or of a different version, typed as the price of one set.
   const costToCheck = sold.flatMap((o) => {
@@ -270,6 +257,5 @@ export async function loadCatawikiChecks(stock: Map<string, StockLevel>) {
     notInSheet,
     linkedToSheet: [...inSheet].filter((s) => s !== UNMATCHED_SHEET_SALE.slice(3)).length,
     sheetNotFound: sheetOnly.filter((s) => s.duplicateOf === UNMATCHED_SHEET_SALE).length,
-    stockToCheck: [...missing.values()].sort((a, b) => b.sold - a.sold || b.stock - a.stock),
   };
 }

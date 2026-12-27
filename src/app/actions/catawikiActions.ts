@@ -4,13 +4,14 @@ import { revalidatePath } from "next/cache";
 import { UserRole } from "@prisma/client";
 import { checkRole } from "@/lib/auth";
 import { CatawikiChanges, importCatawikiOrders, RebuildResult, setCatawikiSets } from "@/services/catawiki/catawikiSales";
+import { StockResult, outgoingUnits, updateCatawikiStock, waitingCatawikiStock } from "@/services/catawiki/catawikiStock";
 import { CatawikiRow, CatawikiStatus } from "@/services/catawiki/ordersFile";
 
 const ROLES = [UserRole.ADMIN, UserRole.FAMILY_SELLER];
 const STATUSES: CatawikiStatus[] = ["WAITING_PAYMENT", "UNPAID", "CANCELLED", "READY_TO_SHIP", "SHIPPED", "DELIVERED", "PICKED_UP", "OTHER"];
 
 function refresh() {
-  for (const p of ["/marketplaces/catawiki", "/analytics", "/sales", "/phone", "/"]) revalidatePath(p);
+  for (const p of ["/marketplaces/catawiki", "/inventory", "/alerts", "/analytics", "/sales", "/phone", "/"]) revalidatePath(p);
 }
 
 const isDate = (v: unknown) => typeof v === "string" && !Number.isNaN(Date.parse(v));
@@ -35,7 +36,7 @@ export async function importCatawikiOrdersAction(params: {
   fileName: string;
   exportedAt: string | null;
   rows: CatawikiRow[];
-}): Promise<{ success: true; changes: CatawikiChanges; pushed: number; rebuild: RebuildResult } | { success: false; error: string }> {
+}): Promise<{ success: true; changes: CatawikiChanges; pushed: number; rebuild: RebuildResult; stock: StockResult } | { success: false; error: string }> {
   const user = await checkRole(ROLES);
   if (!Array.isArray(params.rows) || params.rows.length === 0 || params.rows.length > 20_000 || !params.rows.every(validRow) || !dateOrNull(params.exportedAt)) {
     return { success: false, error: "The file could not be read. Export it again from Catawiki's Orders page." };
@@ -47,6 +48,23 @@ export async function importCatawikiOrdersAction(params: {
   } catch (err) {
     console.error("[catawiki] import failed:", err);
     return { success: false, error: err instanceof Error ? err.message : "The upload failed. Nothing was changed." };
+  }
+}
+
+/** `units` is the number the person saw: if the list changed since, they look at it again first. */
+export async function approveCatawikiStockAction(units: number): Promise<{ success: true } | { success: false; error: string }> {
+  const user = await checkRole(ROLES);
+  try {
+    if (outgoingUnits(await waitingCatawikiStock()) !== units) {
+      refresh();
+      return { success: false, error: "The list has changed. Reload the page and check it again." };
+    }
+    await updateCatawikiStock({ approvedBy: user.name });
+    refresh();
+    return { success: true };
+  } catch (err) {
+    console.error("[catawiki] stock approval failed:", err);
+    return { success: false, error: "That did not work. Nothing was changed." };
   }
 }
 

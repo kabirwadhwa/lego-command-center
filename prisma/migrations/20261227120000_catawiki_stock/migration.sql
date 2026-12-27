@@ -1,0 +1,2 @@
+ALTER TABLE "CatawikiObject" ADD COLUMN "fileTime" TIMESTAMP(3),
+ADD COLUMN "stock" JSONB;

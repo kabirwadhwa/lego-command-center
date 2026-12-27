@@ -35,23 +35,24 @@ export interface CatawikiRow {
 
 export type FileCell = string | number | boolean | Date | null | undefined;
 
+/** Catawiki names the columns in the account's language: English, Dutch. */
 const COLUMNS = {
-  title: "Object name",
-  objectNumber: "Object number",
-  auction: "Auction",
-  auctionEnd: "Auction end date",
-  status: "Order status",
-  reason: "Cancellation reason",
-  orderDate: "Order date",
-  orderNumber: "Order",
-  country: "ISO Country code",
-  bid: "Highest bid",
-  shipping: "Shipping costs",
-  paymentStatus: "Payment status",
-  payout: "Payment",
-  payoutPlanned: "Payment planned",
-  payoutDate: "Payment date",
-  commission: "Commission (incl. VAT)",
+  title: ["Object name", "Objectnaam"],
+  objectNumber: ["Object number", "Objectnummer"],
+  auction: ["Auction", "Veiling"],
+  auctionEnd: ["Auction end date", "Einddatum veiling"],
+  status: ["Order status", "Bestelstatus"],
+  reason: ["Cancellation reason", "Reden annulering"],
+  orderDate: ["Order date", "Besteldatum"],
+  orderNumber: ["Order", "Bestelling"],
+  country: ["ISO Country code", "ISO-landcode"],
+  bid: ["Highest bid", "Hoogste bod"],
+  shipping: ["Shipping costs", "Verzendkosten"],
+  paymentStatus: ["Payment status", "Betalingsstatus"],
+  payout: ["Payment", "Uitbetaling"],
+  payoutPlanned: ["Payment planned", "Betaling gepland"],
+  payoutDate: ["Payment date", "Betaaldatum"],
+  commission: ["Commission (incl. VAT)", "Commissie (incl. btw)"],
 } as const;
 
 const STATUSES: Record<string, CatawikiStatus> = {
@@ -60,6 +61,12 @@ const STATUSES: Record<string, CatawikiStatus> = {
   delivered: "DELIVERED",
   "picked up": "PICKED_UP",
   cancelled: "CANCELLED",
+  "klaar om te verzenden": "READY_TO_SHIP",
+  "klaar voor verzending": "READY_TO_SHIP",
+  verzonden: "SHIPPED",
+  bezorgd: "DELIVERED",
+  afgehaald: "PICKED_UP",
+  geannuleerd: "CANCELLED",
 };
 
 const text = (v: FileCell) => (v === null || v === undefined ? "" : String(v).trim());
@@ -81,7 +88,7 @@ function amount(v: FileCell): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** "Orders_1798313510_f69da2c.xlsx" -> when it was exported. */
+/** "Orders_1798313510_f69da2c.xlsx" or "Bestellingen_..." -> when it was exported. */
 export function exportTime(fileName: string): string | null {
   const m = /_(\d{10})_/.exec(fileName);
   return m ? new Date(Number(m[1]) * 1000).toISOString() : null;
@@ -91,11 +98,12 @@ export function parseOrdersFile(grid: FileCell[][]): { rows: CatawikiRow[]; unkn
   const header = (grid[0] ?? []).map((c) => text(c).toLowerCase());
   const at = {} as Record<keyof typeof COLUMNS, number>;
   const missing: string[] = [];
-  for (const [key, name] of Object.entries(COLUMNS) as [keyof typeof COLUMNS, string][]) {
-    at[key] = header.indexOf(name.toLowerCase());
-    if (at[key] < 0) missing.push(name);
+  const lang = header.includes(COLUMNS.objectNumber[1].toLowerCase()) ? 1 : 0;
+  for (const [key, names] of Object.entries(COLUMNS) as [keyof typeof COLUMNS, readonly [string, string]][]) {
+    at[key] = header.indexOf(names[lang].toLowerCase());
+    if (at[key] < 0) missing.push(names[lang]);
   }
-  if (missing.length === Object.keys(COLUMNS).length) throw new Error("This is not a Catawiki export. Use the file from Catawiki's Orders page.");
+  if (missing.length === Object.keys(COLUMNS).length) throw new Error("This is not a Catawiki export. Use the file from Catawiki's Orders page, with Catawiki set to English or Dutch.");
   if (missing.length) throw new Error(`Catawiki changed this file: the column${missing.length > 1 ? "s" : ""} ${missing.join(", ")} can't be found.`);
 
   const rows: CatawikiRow[] = [];
@@ -141,7 +149,7 @@ export function parseOrdersFile(grid: FileCell[][]): { rows: CatawikiRow[]; unkn
       payout: amount(get("payout")),
       payoutPlanned: date(get("payoutPlanned")),
       payoutDate: date(get("payoutDate")),
-      paidOut: text(get("paymentStatus")).toLowerCase() === "paid",
+      paidOut: text(get("paymentStatus")).toLowerCase() === (lang ? "betaald" : "paid"),
     });
   }
   if (rows.length === 0) throw new Error("There are no orders in this file.");
@@ -189,6 +197,14 @@ export function readTitle(title: string, inCatalogue: (setNumber: string) => boo
 /** "60404, 60386" typed by a person. */
 export function parseManualSets(input: string): string[] {
   return [...new Set(input.split(/[\s,;+&]+/).map((s) => s.trim().replace(/-1$/, "")).filter(Boolean))];
+}
+
+/** The products an object is about: none unless every set in it is known. */
+export function matchSets<P>(o: { title: string; manualSets: string | null }, bySet: Map<string, P>): { title: TitleSets; units: number; found: P[] } {
+  const title = readTitle(o.title, (s) => bySet.has(s));
+  const sets = o.manualSets ? parseManualSets(o.manualSets) : title.sets;
+  const found = sets.map((s) => bySet.get(s)).filter((p) => p !== undefined);
+  return { title, units: sets.length === 1 ? title.units : 1, found: sets.length > 0 && found.length === sets.length ? found : [] };
 }
 
 export const isSold = (s: string) => !["WAITING_PAYMENT", "UNPAID", "CANCELLED"].includes(s);

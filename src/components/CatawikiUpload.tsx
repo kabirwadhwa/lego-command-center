@@ -41,6 +41,8 @@ export default function CatawikiUpload() {
           changed.length ? `Changed: ${changed.map(([count, label]) => `${count} ${label}`).join(", ")}.` : "Nothing changed since the last upload.",
           `${r.rebuild.matched} of ${r.rebuild.sales} sales are linked to the inventory, ${r.rebuild.withCost} with a known cost.`,
           r.rebuild.linkedToSheet ? `${r.rebuild.linkedToSheet} were also in the Google Sheet and count once.` : "",
+          r.stock.waiting ? `${r.stock.waiting} units are ready to come off your stock. Check the list below first.` : "",
+          r.stock.moved ? `Stock updated by ${r.stock.moved} unit${r.stock.moved === 1 ? "" : "s"}.` : "",
           r.pushed ? `Sent to ${r.pushed} phone${r.pushed === 1 ? "" : "s"}.` : "",
           unknownStatuses.length ? `Unknown status in the file: ${unknownStatuses.join(", ")}. Counted as sold.` : "",
           skipped ? `${skipped} unreadable rows were skipped.` : "",
@@ -63,7 +65,7 @@ export default function CatawikiUpload() {
           <a href="https://www.catawiki.com/en/f/seller/orders" target="_blank" rel="noreferrer" className="font-semibold text-blue-600 dark:text-blue-400">
             Orders
           </a>
-          , choose Export data and upload the file here. Buyer names and addresses stay on this computer.
+          , choose Export data and upload the file here, one file per Catawiki account. Buyer names and addresses stay on this computer.
         </p>
         <label className={`cursor-pointer rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white focus-within:ring-2 focus-within:ring-blue-400 hover:bg-blue-700 ${busy ? "pointer-events-none opacity-50" : ""}`}>
           {busy ? "Uploading…" : "Upload Orders file"}

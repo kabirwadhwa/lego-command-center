@@ -1,5 +1,6 @@
 import { exportTime, parseManualSets, parseOrdersFile, readTitle, FileCell } from "@/services/catawiki/ordersFile";
 import { averageCost, changesMessage, compareUpload, importCatawikiOrders, pairSheetSales, rebuildCatawikiSales, setCatawikiSets } from "@/services/catawiki/catawikiSales";
+import { APPROVAL_UNITS, outgoingUnits, shortCatawikiSets, updateCatawikiStock, waitingCatawikiStock } from "@/services/catawiki/catawikiStock";
 import { loadSales, saleFigures, summarise, PerfSale } from "@/services/performance/salesPerformance";
 import { isPushEndpoint } from "@/services/notifications/pushService";
 import prisma, { pool } from "@/lib/prisma";
@@ -37,6 +38,15 @@ describe("Catawiki Orders file", () => {
     expect(() => file({ no: "1" }, { no: "1" })).toThrow("Payments export");
     expect(exportTime("Orders_1798313510_f69da2c.xlsx")).toBe("2026-12-26T19:31:50.000Z");
     expect(exportTime("orders.xlsx")).toBeNull();
+  });
+
+  it("reads the Dutch export of another account the same way", () => {
+    const nl = ["Objectnaam", "Objectnummer", "Veiling", "Einddatum veiling", "Bestelstatus", "Reden annulering", "Besteldatum", "Bestelling", "Naam", "Adresregel 1", "ISO-landcode", "Hoogste bod", "Verzendkosten", "Betalingsstatus", "Uitbetaling", "Betaling gepland", "Betaaldatum", "Commissie (incl. btw)"];
+    const states = [["Delivered", "Bezorgd"], ["Shipped", "Verzonden"], ["Picked up", "Afgehaald"], ["Cancelled", "Geannuleerd"], [null, null]] as const;
+    const en = states.map(([s], i) => line({ no: String(i + 1), status: s, paid: i === 0 }));
+    const dutch = en.map((l, i) => l.map((c, j) => (nl[j] === "Bestelstatus" ? states[i][1] : c === "Paid" ? "Betaald" : c === "Pending" ? "In afwachting" : c)));
+    expect(parseOrdersFile([nl, ...dutch])).toEqual(parseOrdersFile([HEAD, ...en]));
+    expect(exportTime("Bestellingen_1798335259_7ac25c5.xlsx")).toBe("2026-12-27T01:34:19.000Z");
   });
 
   it("finds set numbers in titles", () => {
@@ -112,6 +122,10 @@ describe("import into the database", () => {
     await prisma.saleItem.deleteMany({ where: { sale: mine } });
     await prisma.sale.deleteMany({ where: mine });
     await prisma.catawikiObject.deleteMany();
+    const mineToo = { productVariant: { product: { setNumber: { in: SETS } } } };
+    await prisma.inventoryTransaction.deleteMany({ where: mineToo });
+    await prisma.inventoryBalance.deleteMany({ where: mineToo });
+    await prisma.shopifyStockPending.deleteMany();
     await prisma.catawikiImport.deleteMany();
     await prisma.purchaseItem.deleteMany({ where: { purchase: { externalRef: "CWTEST" } } });
     await prisma.purchase.deleteMany({ where: { externalRef: "CWTEST" } });
@@ -209,5 +223,95 @@ describe("import into the database", () => {
     await upload(file(...objects), "2099-01-03T00:00:00Z");
     expect(await prisma.saleItem.count({ where: { sale: { externalOrderId: "CW:9004" } } })).toBe(1);
     expect((await rebuildCatawikiSales()).matched).toBe(5);
+  });
+
+  describe("stock", () => {
+    const setStock = async (quantity: number) => {
+      await prisma.inventoryBalance.deleteMany({ where: { productVariantId: variant } });
+      await prisma.inventoryBalance.create({ data: { productVariantId: variant, inventoryAccountId: company, quantity } });
+    };
+    const left = async () => (await prisma.inventoryBalance.aggregate({ where: { productVariantId: variant }, _sum: { quantity: true } }))._sum.quantity;
+    const today = Date.now() / 86400_000 + 25569;
+
+    beforeEach(async () => {
+      await prisma.catawikiObject.deleteMany();
+      await prisma.catawikiImport.deleteMany();
+      await prisma.shopifyStockPending.deleteMany();
+      await prisma.inventoryTransaction.deleteMany({ where: { productVariantId: variant } });
+      await setStock(10);
+    });
+
+    it("a sale leaves stock once, unpaid and cancelled ones come back, lost parcels do not", async () => {
+      const day = DAY0 + 200;
+      const sold: Obj[] = [
+        { no: "1", day },
+        { no: "2", day, status: null },
+        { no: "3", day, status: "Shipped" },
+        { no: "4", day, status: "Shipped" },
+        { no: "5", day, title: "LEGO Set - 997701 - Test - Used - 99% Complete" },
+        { no: "6", day, title: "2x 997701 - MISB" },
+      ];
+      expect((await upload(file(...sold))).stock).toEqual({ moved: 6, waiting: 0, short: 0 });
+      expect((await upload(file(...sold))).stock.moved).toBe(0);
+      expect(await left()).toBe(4);
+      sold[1] = { ...sold[1], reason: "Buyer | Payment request expired" };
+      sold[2] = { ...sold[2], status: "Cancelled", reason: "Shipment | Returned to seller" };
+      sold[3] = { ...sold[3], status: "Cancelled", reason: "Shipment | Lost in mail" };
+      expect((await upload(file(...sold))).stock.moved).toBe(2);
+      expect(await left()).toBe(6);
+      expect((await prisma.shopifyStockPending.findUniqueOrThrow({ where: { productVariantId: variant } })).units).toBe(-4);
+    });
+
+    it("leaves out what the sheet took off, but not a sheet line without a lot", async () => {
+      await upload(file({ no: "9001" })); // the sheet has it, with a cost
+      expect(await left()).toBe(10);
+      await prisma.catawikiObject.deleteMany();
+      await prisma.saleItem.updateMany({ where: { sale: { externalOrderId: "SHEET:CWTEST-same" } }, data: { unitCostAtSale: null } });
+      await upload(file({ no: "9001" }));
+      expect(await left()).toBe(9);
+      await prisma.saleItem.updateMany({ where: { sale: { externalOrderId: "SHEET:CWTEST-same" } }, data: { unitCostAtSale: 33 } });
+      await rebuildCatawikiSales();
+      expect((await updateCatawikiStock()).moved).toBe(0); // a lot added later lowers the sheet itself
+    });
+
+    it("a large list waits for a person", async () => {
+      const day = DAY0 + 300;
+      const many = Array.from({ length: APPROVAL_UNITS + 1 }, (_, i) => ({ no: String(500 + i), day }));
+      await setStock(APPROVAL_UNITS + 1);
+      expect((await upload(file(...many))).stock).toEqual({ moved: 0, waiting: APPROVAL_UNITS + 1, short: 0 });
+      expect(await left()).toBe(APPROVAL_UNITS + 1);
+      expect(outgoingUnits(await waitingCatawikiStock())).toBe(APPROVAL_UNITS + 1);
+      await updateCatawikiStock({ approvedBy: "T" });
+      expect(await left()).toBe(0);
+      expect(await waitingCatawikiStock()).toEqual([]);
+      const r = await upload(file({ no: "700", day }));
+      expect(r.stock).toEqual({ moved: 0, waiting: 0, short: 1 });
+      expect(await shortCatawikiSets()).toEqual([{ setNumber: "997701", name: "Test 997701", units: 1 }]);
+      expect(await prisma.alert.count({ where: { productVariantId: variant, message: { contains: "Catawiki sold 1" } } })).toBe(1);
+      await prisma.alert.deleteMany({ where: { productVariantId: variant } });
+    });
+
+    it("a unit already taken off on Shopify by hand does not count twice, in either order", async () => {
+      const byHand = () =>
+        prisma.inventoryTransaction.create({
+          data: { productVariantId: variant, inventoryAccountId: company, type: "IMPORT", channel: "SHOPIFY", quantity: -1, actorType: "MARKETPLACE", actorId: "SHOPIFY", actorName: "Shopify", notes: "Shopify stock 5 → 4: 11 → 10", createdAt: new Date(Date.now() - 11 * 60_000) },
+        });
+      await byHand();
+      await upload(file({ no: "800", day: today }));
+      expect(await left()).toBe(10);
+      await upload(file({ no: "800", day: today }, { no: "801", day: today }));
+      expect(await left()).toBe(9);
+      await byHand(); // and now the shop is lowered for the second one: the test only logs it
+      await setStock(8);
+      await upload(file({ no: "800", day: today }, { no: "801", day: today }));
+      expect(await left()).toBe(9);
+    });
+
+    it("another account's older file is accepted; an older file of the same account is not", async () => {
+      await upload(file({ no: "900", day: DAY0 + 400 }), "2099-02-02T00:00:00Z");
+      const r = await upload(file({ no: "901", day: DAY0 + 400 }), "2099-02-01T00:00:00Z");
+      expect(r.changes).toMatchObject({ first: true, newSales: 1, delivered: 0 });
+      await expect(upload(file({ no: "900", day: DAY0 + 400 }), "2099-02-01T00:00:00Z")).rejects.toThrow("older");
+    });
   });
 });

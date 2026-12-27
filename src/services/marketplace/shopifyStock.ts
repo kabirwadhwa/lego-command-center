@@ -1,5 +1,6 @@
 /**
- * How Shopify and the Google Sheet together decide our stock.
+ * How the Google Sheet and the online channels together decide our stock.
+ * Catawiki sales follow the same pending rule (services/catawiki/catawikiStock.ts).
  *
  * The two count different things: the sheet counts everything we own, Shopify only
  * what is for sale online. So Shopify's number is never copied over ours. Instead
@@ -23,6 +24,9 @@ const SOLVED = " (solved)";
 const EVENT = "Please check. ";
 /** The team gets this long to record a Shopify change in the sheet. */
 const SHEET_GRACE_MS = 24 * 3600_000;
+/** From here on, sets the sheet still has to catch up on share one alert. */
+const MAX_BEHIND = 10;
+const SHEET_BEHIND = `${STOCK_ALERT}Google Sheet is behind. `;
 
 /** Sheet sync and Shopify changes never run at the same moment, not even on two servers. */
 export async function lockStockSources(tx: Tx) {
@@ -85,6 +89,61 @@ export interface ShopifyStockChange {
   to: number;
 }
 
+/** Starts the note of every stock change that was read from Shopify. */
+export const LIVE_CHANGE = "Shopify stock ";
+
+/** Our company stock of a set, locked until the transaction ends. */
+export async function lockedQuantity(tx: Tx, productVariantId: string, companyId: string): Promise<number> {
+  const key = { productVariantId_inventoryAccountId: { productVariantId, inventoryAccountId: companyId } };
+  await tx.inventoryBalance.upsert({ where: key, create: { productVariantId, inventoryAccountId: companyId, quantity: 0 }, update: {} });
+  await tx.$queryRaw`
+    SELECT 1 FROM "InventoryBalance"
+    WHERE "productVariantId" = ${productVariantId} AND "inventoryAccountId" = ${companyId} FOR UPDATE`;
+  return (await tx.inventoryBalance.findUniqueOrThrow({ where: key })).quantity;
+}
+
+/**
+ * Moves company stock for something that happened on a sales channel, logs it, and remembers it as
+ * pending until the sheet shows it. The caller holds lockStockSources and settles the placements.
+ */
+export async function moveCompanyStock(
+  tx: Tx,
+  m: { productVariantId: string; companyId: string; change: number; channel: MarketplaceType; actorName: string; reason: string }
+) {
+  const { productVariantId, change } = m;
+  const key = { productVariantId_inventoryAccountId: { productVariantId, inventoryAccountId: m.companyId } };
+  const balance = await tx.inventoryBalance.findUniqueOrThrow({ where: key });
+  const quantity = balance.quantity + change;
+  const cost = scaleCost(balance.quantity, balance.knownCostQuantity, Number(balance.knownCostTotal), quantity);
+  await tx.inventoryBalance.update({
+    where: key,
+    data: {
+      quantity,
+      knownCostQuantity: cost.kq,
+      knownCostTotal: new Prisma.Decimal(cost.kt.toFixed(2)),
+      averageCost: cost.kq > 0 ? new Prisma.Decimal((cost.kt / cost.kq).toFixed(2)) : null,
+      lastUpdated: new Date(),
+    },
+  });
+  await tx.inventoryTransaction.create({
+    data: {
+      productVariantId,
+      inventoryAccountId: m.companyId,
+      type: InventoryTransactionType.IMPORT,
+      quantity: change,
+      channel: m.channel,
+      actorType: ActorType.MARKETPLACE,
+      actorId: m.channel,
+      actorName: m.actorName,
+      notes: `${m.reason}: ${balance.quantity} → ${quantity}`,
+    },
+  });
+  const pending = await tx.shopifyStockPending.findUnique({ where: { productVariantId } });
+  const units = (pending?.units ?? 0) + change;
+  if (units === 0) await tx.shopifyStockPending.deleteMany({ where: { productVariantId } });
+  else await tx.shopifyStockPending.upsert({ where: { productVariantId }, create: { productVariantId, units }, update: { units } });
+}
+
 /** Applies Shopify stock changes. Call inside a transaction that holds lockStockSources. */
 export async function applyShopifyStockChanges(tx: Tx, changes: ShopifyStockChange[], reason?: string): Promise<{ applied: number; problems: StockProblem[] }> {
   // One set can be listed several times on Shopify (conditions, old listings): count them together.
@@ -104,60 +163,25 @@ export async function applyShopifyStockChanges(tx: Tx, changes: ShopifyStockChan
     ]);
     const shopQty = shop._sum.quantity ?? 0;
     const pending = pendingRow?.units ?? 0;
-    const key = { productVariantId_inventoryAccountId: { productVariantId, inventoryAccountId: company.id } };
-    await tx.inventoryBalance.upsert({
-      where: key,
-      create: { productVariantId, inventoryAccountId: company.id, quantity: 0 },
-      update: {},
-    });
-    await tx.$queryRaw`
-      SELECT 1 FROM "InventoryBalance"
-      WHERE "productVariantId" = ${productVariantId} AND "inventoryAccountId" = ${company.id} FOR UPDATE`;
-    const balance = await tx.inventoryBalance.findUniqueOrThrow({ where: key });
+    const before = await lockedQuantity(tx, productVariantId, company.id);
 
-    const { change, short } = stockEffect(balance.quantity, delta, pending, shopQty);
+    const { change, short } = stockEffect(before, delta, pending, shopQty);
     if (short > 0) {
       problems.push({
         productVariantId,
-        text: `Shopify took out ${-delta}, but the tool only had ${balance.quantity}. Please count this set.`,
+        text: `Shopify took out ${-delta}, but the tool only had ${before}. Please count this set.`,
       });
     }
     if (change === 0) continue;
 
-    const quantity = balance.quantity + change;
-    const cost = scaleCost(balance.quantity, balance.knownCostQuantity, Number(balance.knownCostTotal), quantity);
-    await tx.inventoryBalance.update({
-      where: key,
-      data: {
-        quantity,
-        knownCostQuantity: cost.kq,
-        knownCostTotal: new Prisma.Decimal(cost.kt.toFixed(2)),
-        averageCost: cost.kq > 0 ? new Prisma.Decimal((cost.kt / cost.kq).toFixed(2)) : null,
-        lastUpdated: new Date(),
-      },
+    await moveCompanyStock(tx, {
+      productVariantId,
+      companyId: company.id,
+      change,
+      channel: MarketplaceType.SHOPIFY,
+      actorName: "Shopify",
+      reason: reason ?? `${LIVE_CHANGE}${shopQty - delta} → ${shopQty}`,
     });
-    await tx.inventoryTransaction.create({
-      data: {
-        productVariantId,
-        inventoryAccountId: company.id,
-        type: InventoryTransactionType.IMPORT,
-        quantity: change,
-        channel: MarketplaceType.SHOPIFY,
-        actorType: ActorType.MARKETPLACE,
-        actorId: "SHOPIFY",
-        actorName: "Shopify",
-        notes: `${reason ?? `Shopify stock ${shopQty - delta} → ${shopQty}`}: ${balance.quantity} → ${quantity}`,
-      },
-    });
-    const units = pending + change;
-    if (units === 0) await tx.shopifyStockPending.deleteMany({ where: { productVariantId } });
-    else {
-      await tx.shopifyStockPending.upsert({
-        where: { productVariantId },
-        create: { productVariantId, units },
-        update: { units },
-      });
-    }
     applied++;
   }
   await settlePlacements(tx, moved.map(([id]) => id));
@@ -248,10 +272,10 @@ export async function checkStockDiscrepancies(problems: StockProblem[] = []): Pr
     const have = ours.get(s.productVariantId!) ?? 0;
     if (online > have) add(s.productVariantId!, `Shopify offers ${online}, the tool has ${have}.`);
   }
-  for (const p of pending) {
-    const sheetReadSince = sheet?.lastStatus === "OK" && sheet.lastSyncAt && sheet.lastSyncAt.getTime() - p.since.getTime() > SHEET_GRACE_MS;
-    if (sheetReadSince) {
-      add(p.productVariantId, `Shopify changed by ${p.units > 0 ? "+" : ""}${p.units} since ${day.format(p.since)}, but the Google Sheet still has the old number.`);
+  const behind = pending.filter((p) => sheet?.lastStatus === "OK" && sheet.lastSyncAt && sheet.lastSyncAt.getTime() - p.since.getTime() > SHEET_GRACE_MS);
+  if (behind.length <= MAX_BEHIND) {
+    for (const p of behind) {
+      add(p.productVariantId, `Online sales or changes of ${p.units > 0 ? "+" : ""}${p.units} since ${day.format(p.since)}, but the Google Sheet still has the old number.`);
     }
   }
 
@@ -271,6 +295,20 @@ export async function checkStockDiscrepancies(problems: StockProblem[] = []): Pr
   for (const a of previous) if (a.productVariantId && !a.message.includes(EVENT) && !standing.has(a.productVariantId)) standing.set(a.productVariantId, a);
 
   const fresh: string[] = [];
+
+  // A sheet that is far behind is one problem, not one per set.
+  const summary = previous.find((a) => !a.productVariantId && a.message.startsWith(SHEET_BEHIND));
+  if (behind.length > MAX_BEHIND) {
+    const units = behind.reduce((a, p) => a + Math.abs(p.units), 0);
+    const message = `${SHEET_BEHIND}${units} units of ${behind.length} sets were sold or changed online, but the Google Sheet still has the old numbers. The tool already counts them.`;
+    if (!summary) {
+      await prisma.alert.create({ data: { type: AlertType.RECONCILIATION_DISCREPANCY, severity: AlertSeverity.WARNING, message } });
+      fresh.push(message.slice(STOCK_ALERT.length));
+    } else if (!summary.resolved && summary.message !== message) await prisma.alert.update({ where: { id: summary.id }, data: { message } });
+  } else if (summary) {
+    await prisma.alert.update({ where: { id: summary.id }, data: { message: summary.message + SOLVED, resolved: true, resolvedAt: summary.resolvedAt ?? new Date() } });
+  }
+
   for (const [id, texts] of found) {
     const message = `${STOCK_ALERT}${label.get(id) ?? "Unknown set"}. ${texts.join(" ")}`;
     const last = standing.get(id);

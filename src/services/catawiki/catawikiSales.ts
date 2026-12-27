@@ -4,15 +4,17 @@
  *   file -> CatawikiObject (one row per object, updated on every upload)
  *        -> Sale / SaleItem (rebuilt from those rows, matched to our products)
  *
- * Like the Shopify sync this never moves stock: the Google Sheet stays the
- * stock source of truth. Sales the sheet also has are linked, so they count once.
+ * Files from several Catawiki accounts can be uploaded one after the other.
+ * Sales the sheet also has are linked, so they count once. What a sale does to our
+ * stock is decided in catawikiStock.ts.
  */
 
 import { randomUUID } from "crypto";
 import { ActorType, Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { sendPush } from "@/services/notifications/pushService";
-import { CatawikiRow, isSold, parseManualSets, readTitle } from "./ordersFile";
+import { StockResult, updateCatawikiStock } from "./catawikiStock";
+import { CatawikiRow, isSold, matchSets, parseManualSets } from "./ordersFile";
 
 const DAY = 24 * 3600 * 1000;
 const PREFIX = "CW:";
@@ -34,9 +36,9 @@ export interface CatawikiChanges {
 
 type Before = { status: string; paidOut: boolean };
 
-/** What is different from the last upload. On the first one only the open work counts. */
+/** What is different from the last upload. On an account's first one only the open work counts. */
 export function compareUpload(rows: CatawikiRow[], before: Map<string, Before>): CatawikiChanges {
-  const first = before.size === 0;
+  const first = !rows.some((r) => before.has(r.objectNumber));
   const c: CatawikiChanges = { first, newSales: 0, toShip: 0, delivered: 0, waiting: 0, unpaid: 0, cancelled: 0, paidOut: 0, paidOutAmount: 0 };
   for (const r of rows) {
     const old = before.get(r.objectNumber);
@@ -78,15 +80,15 @@ export async function importCatawikiOrders(input: {
   exportedAt: string | null;
   actorId: string;
   actorName: string;
-}): Promise<{ changes: CatawikiChanges; pushed: number; rebuild: RebuildResult }> {
+}): Promise<{ changes: CatawikiChanges; pushed: number; rebuild: RebuildResult; stock: StockResult }> {
   const { rows } = input;
   const exportedAt = input.exportedAt ? new Date(input.exportedAt) : null;
 
   const changes = await prisma.$transaction(
     async (tx) => {
       await lock(tx);
-      const last = await tx.catawikiImport.findFirst({ where: { exportedAt: { not: null } }, orderBy: { exportedAt: "desc" } });
-      if (exportedAt && last?.exportedAt && exportedAt < last.exportedAt) {
+      // Only against the same objects: another account's file can well be older.
+      if (exportedAt && (await tx.catawikiObject.count({ where: { objectNumber: { in: rows.map((r) => r.objectNumber) }, fileTime: { gt: exportedAt } } }))) {
         throw new Error("This file is older than the last one you uploaded. Export a new one from Catawiki.");
       }
       const existing = await tx.catawikiObject.findMany({ select: { objectNumber: true, status: true, paidOut: true } });
@@ -95,17 +97,17 @@ export async function importCatawikiOrders(input: {
       for (let i = 0; i < rows.length; i += 200) {
         const values = rows.slice(i, i + 200).map((r) => {
           const d = (s: string | null) => (s ? new Date(s) : null);
-          return Prisma.sql`(${r.objectNumber}, ${r.title}, ${r.auction}, ${d(r.auctionEnd)}::timestamp, ${r.orderNumber}, ${d(r.orderDate)}::timestamp, ${r.status}, ${r.cancellationReason}, ${r.country}, ${dec(r.bid)}::decimal, ${dec(r.shipping)}::decimal, ${r.commission === null ? null : dec(r.commission)}::decimal, ${r.payout === null ? null : dec(r.payout)}::decimal, ${d(r.payoutPlanned)}::timestamp, ${d(r.payoutDate)}::timestamp, ${r.paidOut}, NOW())`;
+          return Prisma.sql`(${r.objectNumber}, ${r.title}, ${r.auction}, ${d(r.auctionEnd)}::timestamp, ${r.orderNumber}, ${d(r.orderDate)}::timestamp, ${r.status}, ${r.cancellationReason}, ${r.country}, ${dec(r.bid)}::decimal, ${dec(r.shipping)}::decimal, ${r.commission === null ? null : dec(r.commission)}::decimal, ${r.payout === null ? null : dec(r.payout)}::decimal, ${d(r.payoutPlanned)}::timestamp, ${d(r.payoutDate)}::timestamp, ${r.paidOut}, ${exportedAt}::timestamp, NOW())`;
         });
         await tx.$executeRaw`
-          INSERT INTO "CatawikiObject" ("objectNumber", "title", "auction", "auctionEnd", "orderNumber", "orderDate", "status", "cancellationReason", "country", "bid", "shipping", "commission", "payout", "payoutPlanned", "payoutDate", "paidOut", "updatedAt")
+          INSERT INTO "CatawikiObject" ("objectNumber", "title", "auction", "auctionEnd", "orderNumber", "orderDate", "status", "cancellationReason", "country", "bid", "shipping", "commission", "payout", "payoutPlanned", "payoutDate", "paidOut", "fileTime", "updatedAt")
           VALUES ${Prisma.join(values)}
           ON CONFLICT ("objectNumber") DO UPDATE SET
             "title" = EXCLUDED."title", "auction" = EXCLUDED."auction", "auctionEnd" = EXCLUDED."auctionEnd",
             "orderNumber" = EXCLUDED."orderNumber", "orderDate" = EXCLUDED."orderDate", "status" = EXCLUDED."status",
             "cancellationReason" = EXCLUDED."cancellationReason", "country" = EXCLUDED."country", "bid" = EXCLUDED."bid",
             "shipping" = EXCLUDED."shipping", "commission" = EXCLUDED."commission", "payout" = EXCLUDED."payout",
-            "payoutPlanned" = EXCLUDED."payoutPlanned", "payoutDate" = EXCLUDED."payoutDate", "paidOut" = EXCLUDED."paidOut",
+            "payoutPlanned" = EXCLUDED."payoutPlanned", "payoutDate" = EXCLUDED."payoutDate", "paidOut" = EXCLUDED."paidOut", "fileTime" = COALESCE(EXCLUDED."fileTime", "CatawikiObject"."fileTime"),
             "updatedAt" = NOW()`;
       }
 
@@ -136,9 +138,10 @@ export async function importCatawikiOrders(input: {
   );
 
   const rebuild = await rebuildCatawikiSales();
+  const stock = await updateCatawikiStock();
   const message = changesMessage(changes);
   const pushed = message ? await sendPush({ ...message, tag: "catawiki-upload" }) : 0;
-  return { changes, pushed, rebuild };
+  return { changes, pushed, rebuild, stock };
 }
 
 /** One Catawiki change at a time: an upload and a sheet sync can meet. */
@@ -256,11 +259,7 @@ export async function rebuildCatawikiSales(): Promise<RebuildResult> {
       }));
 
       const read = objects.map((o) => {
-        const title = readTitle(o.title, (s) => bySet.has(s));
-        const sets = o.manualSets ? parseManualSets(o.manualSets) : title.sets;
-        const found = sets.map((s) => bySet.get(s)).filter((p): p is NonNullable<typeof p> => !!p);
-        const complete = sets.length > 0 && found.length === sets.length;
-        return { o, title, units: sets.length === 1 ? title.units : 1, found: complete ? found : [] };
+        return { o, ...matchSets(o, bySet) };
       });
       const pairs = pairSheetSales(
         sheet,
@@ -369,6 +368,7 @@ export async function setCatawikiSets(objectNumber: string, input: string): Prom
   if (missing.length === 0) {
     await prisma.catawikiObject.update({ where: { objectNumber }, data: { manualSets: sets.length ? sets.join(", ") : null } });
     await rebuildCatawikiSales();
+    await updateCatawikiStock();
   }
   return { missing };
 }

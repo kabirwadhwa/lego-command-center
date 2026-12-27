@@ -2,7 +2,9 @@ import Link from "next/link";
 import { UserRole } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { checkRole } from "@/lib/auth";
-import { loadCatawikiChecks, loadStock } from "@/services/performance/salesPerformance";
+import { loadCatawikiChecks } from "@/services/performance/salesPerformance";
+import { outgoingUnits, shortCatawikiSets, waitingCatawikiStock } from "@/services/catawiki/catawikiStock";
+import CatawikiStockApproval from "@/components/CatawikiStockApproval";
 import CatawikiUpload from "@/components/CatawikiUpload";
 import CatawikiSetForm from "@/components/CatawikiSetForm";
 
@@ -14,9 +16,11 @@ const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", t
 
 export default async function CatawikiPage() {
   await checkRole([UserRole.ADMIN, UserRole.FAMILY_SELLER]);
-  const [c, imports] = await Promise.all([
-    loadStock().then(loadCatawikiChecks),
+  const [c, imports, waiting, short] = await Promise.all([
+    loadCatawikiChecks(),
     prisma.catawikiImport.findMany({ orderBy: { createdAt: "desc" }, take: 8 }),
+    waitingCatawikiStock(),
+    shortCatawikiSets(),
   ]);
   const card = "rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900";
   const muted = "text-sm text-slate-600 dark:text-slate-400";
@@ -38,6 +42,62 @@ export default async function CatawikiPage() {
       </header>
 
       <CatawikiUpload />
+
+      {waiting.length > 0 && (
+        <section className={card}>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="max-w-2xl">
+              <h2 className="text-base font-semibold">Sold on Catawiki, still in your stock</h2>
+              <p className={`mt-1 ${muted}`}>
+                Nothing has changed yet. Used sets, and sales the Google Sheet already took off, are left out. When a buyer cancels or never pays, the set comes back.
+              </p>
+            </div>
+            <CatawikiStockApproval units={outgoingUnits(waiting)} />
+          </div>
+          <div className="mt-4 max-h-[32rem] overflow-auto">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-white text-left dark:bg-slate-900">
+                <tr>
+                  <th className="py-2 pr-4 font-semibold">Set</th>
+                  <th className="py-2 pr-4 text-right font-semibold">Sold</th>
+                  <th className="py-2 pr-4 text-right font-semibold">Stock now</th>
+                  <th className="py-2 text-right font-semibold">Stock after</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {waiting.map((l) => (
+                  <tr key={l.productVariantId}>
+                    <td className="py-2 pr-4">
+                      {l.setNumber} {l.name}
+                      {l.short > 0 && <span className="block text-amber-700 dark:text-amber-400">{l.short} more sold than the tool has. Please count this set.</span>}
+                    </td>
+                    <td className="py-2 pr-4 text-right tabular-nums">{l.sold}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums">{l.stock}</td>
+                    <td className="py-2 text-right tabular-nums">{l.stock + l.change}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {short.length > 0 && (
+        <section className={card}>
+          <h2 className="text-base font-semibold">Please count these sets ({short.length})</h2>
+          <p className={`mt-1 ${muted}`}>Catawiki sold more of them than the tool had in stock, so a purchase is probably missing in the Google Sheet.</p>
+          <ul className="mt-3 max-h-80 divide-y divide-slate-100 overflow-y-auto text-sm dark:divide-slate-800">
+            {short.map((s) => (
+              <li key={s.setNumber} className="flex justify-between gap-4 py-2">
+                <span className="min-w-0 truncate">
+                  {s.setNumber} {s.name}
+                </span>
+                <span className="shrink-0 tabular-nums">{s.units} too few</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {c.objects > 0 && (
         <>

@@ -48,7 +48,7 @@ export default async function SalesPerformancePage({ searchParams }: { searchPar
     rolling ? loadSales({ from: new Date(from!.getTime() - Number(period) * DAY), to: from!, channel }) : Promise.resolve([]),
     loadStock(),
   ]);
-  const checks = await loadCatawikiChecks(stock);
+  const checks = await loadCatawikiChecks();
   const used = CHANNELS.filter((c) => allSales.some((s) => s.channel === c.key) || c.key === channel);
   const sales = channel ? allSales.filter((s) => s.channel === channel) : allSales;
   const { total, channels, months, products } = summarise(sales);
@@ -243,7 +243,7 @@ export default async function SalesPerformancePage({ searchParams }: { searchPar
           <h2 className="text-base font-semibold">Catawiki sales against your inventory</h2>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
             <li>
-              {checks.notInSheet} of {checks.sold} Catawiki sales are not in the Google Sheet, so the stock count may still include them.
+              {checks.notInSheet} of {checks.sold} Catawiki sales are not in the Google Sheet. The tool takes them off stock itself, on the Catawiki page.
             </li>
             <li>
               {checks.unmatched.length} sales could not be linked to a set in the inventory.{" "}
@@ -276,33 +276,6 @@ export default async function SalesPerformancePage({ searchParams }: { searchPar
                   </li>
                 ))}
               </ul>
-            </details>
-          )}
-          {checks.stockToCheck.length > 0 && (
-            <details className="mt-4 text-sm">
-              <summary className="cursor-pointer font-semibold">
-                Stock to count: {checks.stockToCheck.length} sets sold on Catawiki, not in the sheet, and still shown in stock
-              </summary>
-              <table className="mt-2 w-full">
-                <thead className="text-slate-600 dark:text-slate-400">
-                  <tr>
-                    <th className={th}>Set</th>
-                    <th className={th}>Sold, not in the sheet</th>
-                    <th className={th}>Stock shown</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {checks.stockToCheck.slice(0, 100).map((s) => (
-                    <tr key={s.setNumber}>
-                      <td className={td}>
-                        <span className="font-medium">{s.setNumber}</span> {s.name}
-                      </td>
-                      <td className={td}>{s.sold}</td>
-                      <td className={td}>{s.stock}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </details>
           )}
         </section>

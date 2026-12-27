@@ -12,6 +12,7 @@ import {
 } from "./parse";
 import { settlePlacements } from "@/services/locationService";
 import { rebuildCatawikiSales } from "@/services/catawiki/catawikiSales";
+import { updateCatawikiStock } from "@/services/catawiki/catawikiStock";
 import {
   StockProblem,
   canonicalAccount,
@@ -195,6 +196,16 @@ export async function runSheetSync(input: {
         _sum: { qtyRemaining: true },
       });
       const sheetBefore = new Map(before.map((b) => [b.productVariantId, b._sum.qtyRemaining ?? 0]));
+      const arrived = new Map<string, number>(); // units received since the last sync
+      for (const b of await tx.purchaseItem.groupBy({
+        by: ["productVariantId"],
+        where: { purchase: { source: "SHEET" }, inventoryAccountId: company.id },
+        _sum: { receivedQuantity: true },
+      })) arrived.set(b.productVariantId, -(b._sum.receivedQuantity ?? 0));
+      for (const l of lines) {
+        if (l.ownership === "PRIVATE" || l.status === "DELIVERY" || l.status === "SOLD") continue;
+        arrived.set(variantId(l.setKey), (arrived.get(variantId(l.setKey)) ?? 0) + l.qtyPurchased);
+      }
 
       // ---- 4. Purchases = lots (rebuilt from the sheet every run) ----
       await tx.purchaseItem.deleteMany({ where: { purchase: { source: "SHEET" } } });
@@ -282,11 +293,13 @@ export async function runSheetSync(input: {
         if (!t && (protectedSet.has(v) || !(inSheet.has(v) || input.zeroMissing))) continue;
         const next = t?.qty ?? 0;
         const prev = sheetBefore.get(v) ?? 0;
-        const { carry, conflict } = before.length ? carryPending(prev, next, p.units) : { carry: 0, conflict: false };
+        // A new purchase in the sheet says nothing about units that were sold online: those stay off.
+        const bought = p.units < 0 ? Math.max(0, arrived.get(v) ?? 0) : 0;
+        const { carry, conflict } = before.length ? carryPending(prev, next - bought, p.units) : { carry: 0, conflict: false };
         if (conflict) {
           conflicts.push({
             productVariantId: v,
-            text: `The Google Sheet went from ${prev} to ${next} after Shopify changed by ${p.units > 0 ? "+" : ""}${p.units}. The tool follows the sheet (${next}): check that the Shopify change is in it.`,
+            text: `The Google Sheet went from ${prev} to ${next} after online sales or changes of ${p.units > 0 ? "+" : ""}${p.units}. The tool follows the sheet (${next}): check that they are in it.`,
           });
         }
         if (carry === 0) await tx.shopifyStockPending.delete({ where: { productVariantId: v } });
@@ -387,7 +400,8 @@ export async function runSheetSync(input: {
             issues.push({ tab: "SALES", row: s.row, ref: s.saleId, message: "No set number: sale line skipped." });
             continue;
           }
-          const k = `${s.saleId}|${s.saleDate?.toISOString().slice(0, 10) ?? "nodate"}|${s.channel ?? ""}`;
+          // One SaleID can hold a whole quarter of marketplace orders: the order number keeps them apart.
+          const k = [s.saleId, s.saleDate?.toISOString().slice(0, 10) ?? "nodate", s.channel ?? "", ...(s.orderRef ? [s.orderRef] : [])].join("|");
           if (!groups.has(k)) groups.set(k, []);
           groups.get(k)!.push(s);
         }
@@ -481,7 +495,9 @@ export async function runSheetSync(input: {
   );
 
   // Lots and sheet sales were just rebuilt: link the Catawiki sales to them again.
-  await rebuildCatawikiSales().catch((err) => console.error("[catawiki] relink after sheet sync failed:", err));
+  await rebuildCatawikiSales()
+    .then(() => updateCatawikiStock())
+    .catch((err) => console.error("[catawiki] relink after sheet sync failed:", err));
 
   await linkShopifySalesToSheet().catch((err) => console.error("[shopify] relink after sheet sync failed:", err));
 

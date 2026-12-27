@@ -175,6 +175,7 @@ export class MarketplaceEventProcessor {
     const activeMarketplaces = await prisma.marketplace.findMany({
       where: {
         status: "CONNECTED",
+        supportsInventorySync: true,
         id: { not: sourceMarketplace }, // Skip the channel that triggered this update to prevent loop feedback
       },
     });

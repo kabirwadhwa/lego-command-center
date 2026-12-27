@@ -298,9 +298,9 @@ export async function applyVariants(nodes: any[], matcher: Matcher, opts: { comp
 }
 
 /** Order numbers the Google Sheet's SALES tab already holds. */
-async function sheetOrderRefs(): Promise<Set<string>> {
+async function sheetOrderRefs(marketplaceId: MarketplaceType): Promise<Set<string>> {
   const sheetSales = await prisma.sale.findMany({
-    where: { externalOrderId: { startsWith: "SHEET:" }, marketplaceId: MarketplaceType.SHOPIFY },
+    where: { externalOrderId: { startsWith: "SHEET:" }, marketplaceId },
     select: { notes: true },
   });
   const refs = new Set<string>();
@@ -309,19 +309,19 @@ async function sheetOrderRefs(): Promise<Set<string>> {
 }
 
 /**
- * An order now arrives from Shopify before the team writes it in the sheet. Once the sheet has it,
+ * An order now arrives from Shopify or bol before the team writes it in the sheet. Once the sheet has it,
  * only the sheet's sale counts (it knows the cost).
  */
-export async function linkShopifySalesToSheet(): Promise<void> {
-  const refs = await sheetOrderRefs();
+export async function linkSalesToSheet(marketplaceId: "SHOPIFY" | "BOL"): Promise<void> {
+  const refs = await sheetOrderRefs(marketplaceId);
   const sales = await prisma.sale.findMany({
-    where: { marketplaceId: MarketplaceType.SHOPIFY, externalOrderId: { startsWith: "gid://" } },
+    where: { marketplaceId, NOT: { externalOrderId: { startsWith: "SHEET:" } } },
     select: { id: true, notes: true, duplicateOf: true },
   });
   const inSheet: string[] = [];
   const notInSheet: string[] = [];
   for (const s of sales) {
-    const name = /^Shopify #?(\S+)/.exec(s.notes ?? "")?.[1];
+    const name = /^(?:Shopify|bol) #?(\S+)/.exec(s.notes ?? "")?.[1];
     const dup = !!name && refs.has(name);
     if (dup && s.duplicateOf !== "SHEET") inSheet.push(s.id);
     if (!dup && s.duplicateOf === "SHEET") notInSheet.push(s.id);
@@ -338,7 +338,7 @@ export async function applyOrders(orders: any[], matcher: Matcher, opts: { notif
   const company =
     (await prisma.inventoryAccount.findFirst({ where: { type: "COMPANY", status: "ACTIVE" }, orderBy: { createdAt: "asc" } })) ??
     (await prisma.inventoryAccount.findFirst({ where: { type: "COMPANY" } }));
-  const sheetRefs = await sheetOrderRefs();
+  const sheetRefs = await sheetOrderRefs(MarketplaceType.SHOPIFY);
 
   for (const o of orders) {
     const created = new Date(o.createdAt);

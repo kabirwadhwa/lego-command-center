@@ -1,6 +1,6 @@
 /**
  * How the Google Sheet and the online channels together decide our stock.
- * Catawiki sales follow the same pending rule (services/catawiki/catawikiStock.ts).
+ * Catawiki sales follow the same pending rule (services/marketplace/channelStock.ts).
  *
  * The two count different things: the sheet counts everything we own, Shopify only
  * what is for sale online. So Shopify's number is never copied over ours. Instead

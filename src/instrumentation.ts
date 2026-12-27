@@ -5,7 +5,8 @@
  * the Radar when it is switched on. SCOUT_SCHEDULER=off disables it.
  *
  * Every minute: changed Shopify orders (every 15 minutes the whole store), and the Google Sheet
- * when its automatic sync is on and due. LIVE_SCHEDULER=off disables it.
+ * when its automatic sync is on and due. Once a week: bol orders, once the bol keys are set.
+ * LIVE_SCHEDULER=off disables it.
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.NODE_ENV === "test") return;
@@ -39,6 +40,8 @@ export async function register() {
         await shopifyTick();
         const { maybeAutoSync } = await import("./services/sheetSync/autoSync");
         await maybeAutoSync();
+        const { bolTick } = await import("./services/marketplace/bolSync");
+        void bolTick(); // the first run reads three months and must not hold up the rest
       } catch (err) {
         console.error("[live-scheduler]", err);
       } finally {

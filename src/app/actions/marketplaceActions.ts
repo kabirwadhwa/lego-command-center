@@ -36,7 +36,7 @@ export async function saveMarketplaceConfigAction(
         mode,
         credentialsJson: credString,
         supportsOrders: type !== MarketplaceType.CATAWIKI,
-        supportsInventorySync: type !== MarketplaceType.CATAWIKI,
+        supportsInventorySync: type === MarketplaceType.SHOPIFY,
         supportsPriceFeed: true,
         supportsAuctions: type === MarketplaceType.CATAWIKI,
         supportsWebhooks: type === MarketplaceType.SHOPIFY,
@@ -264,7 +264,7 @@ export async function testMarketplaceConnectionAction(
       mergedCredentials.accessToken = process.env.SHOPIFY_ADMIN_ACCESS_TOKEN || "";
       mergedCredentials.webhookSecret = process.env.SHOPIFY_WEBHOOK_SECRET || "";
     } else if (type === MarketplaceType.BOL) {
-      mergedCredentials.clientId = credentials.clientId || "";
+      mergedCredentials.clientId = process.env.BOL_CLIENT_ID || credentials.clientId || "";
       mergedCredentials.clientSecret = process.env.BOL_CLIENT_SECRET || "";
     }
 

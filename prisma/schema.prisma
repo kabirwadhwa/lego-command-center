@@ -272,6 +272,7 @@ model Sale {
   netRevenue      Decimal?         @db.Decimal(12, 2)
   notes           String?
   duplicateOf     String?          // Same sale as this order of a marketplace file: not counted in totals
+  stock           Json?            // bol: what this order did to our stock, see services/marketplace/channelStock.ts
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
@@ -315,7 +316,7 @@ model CatawikiObject {
   paidOut            Boolean   @default(false)
   manualSets         String?   // Set numbers typed by a person: "75192" or "60404, 60386"
   fileTime           DateTime? // Export time of the file that last updated this row
-  stock              Json?     // What this sale did to our stock: see services/catawiki/catawikiStock.ts
+  stock              Json?     // What this sale did to our stock: see services/marketplace/channelStock.ts
   firstSeenAt        DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 

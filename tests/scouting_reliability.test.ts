@@ -220,6 +220,28 @@ it.each([
   expect(await get()).toMatchObject({ ok: false, status: 404, error: "page no longer exists" });
 });
 
+it("one slow shop does not hold up a search, and its page is there for the next one without a second load", async () => {
+  process.env.SCRAPER_API_KEY = "k";
+  let loads = 0;
+  let arrive: () => void = () => undefined;
+  const slow = new Promise<void>((r) => (arrive = r));
+  const html = page({ ld: product("LEGO 10335 Endurance", EUR("229.99")) });
+  const fetcher = (async (u: string) => {
+    if (!u.includes("brightdata")) return new Response("", { status: 403 });
+    loads++;
+    await slow;
+    return new Response(html);
+  }) as unknown as typeof fetch;
+  const check = (ms: number) => verifyPage("https://slow.nl/10335", "10335", { fetcher, country: "NL", answerBy: Date.now() + ms });
+  expect(await check(30)).toMatchObject({ status: "BLOCKED", reason: expect.stringMatching(/still loading/) });
+  arrive();
+  expect(await check(2000)).toMatchObject({ status: "VERIFIED", product: { price: 229.99 } });
+  expect(loads).toBe(1);
+  // Taken once: a later search reads the page again.
+  await check(2000);
+  expect(loads).toBe(2);
+});
+
 describe("BrickLink", () => {
   const lot = (o: object) => ({ idInv: 1, codeNew: "N", codeComplete: "S", n4Qty: 1, mInvSalePrice: "EUR 700.00", mDisplaySalePrice: "EUR 700.00", strSellerUsername: "a", strStorename: "A", strSellerCountryCode: "BE", ...o });
   const setup = (list: object[], o: { total?: number; returnCode?: number; itemNo?: string } = {}) => {
@@ -331,7 +353,11 @@ describe("judging an offer", () => {
 
   it("disagreeing sources: the lowest counts; a confirmed value beats an outlier", () => {
     expect(pickReference({ brickEconomyNew: 600, brickLinkSoldNew: 300, ourAvgSale: null })).toMatchObject({ price: 300, agreeing: 1, basis: expect.stringMatching(/disagree/) });
-    expect(pickReference({ brickEconomyNew: 900, brickLinkSoldNew: 600, ourAvgSale: 580 })).toMatchObject({ price: 600, agreeing: 2 });
+    expect(pickReference({ brickEconomyNew: 900, brickLinkSoldNew: 600, ourAvgSale: 580 })).toMatchObject({ price: 580, agreeing: 2 });
+    // 75192, live: valued at 824 while it really sells for 678. A lot at 680 is no deal.
+    const falcon = pickReference({ brickEconomyNew: 824.43, brickLinkSoldNew: 678.39, ourAvgSale: null });
+    expect(falcon).toMatchObject({ price: 678.39, agreeing: 2 });
+    expect(evaluateOffer({ ...offer, askPrice: 680 }, falcon, ctx).verdict).toBe("PASS");
   });
 
   it("a warning or no need to buy is never a BUY; stated delivery counts", () => {

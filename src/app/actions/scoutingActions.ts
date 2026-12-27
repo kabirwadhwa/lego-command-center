@@ -79,6 +79,7 @@ export async function scoutAction(p: ScoutParams): Promise<ScoutActionResult> {
       targetMarginPct: p.targetMarginPct,
       shippingPerUnit: p.shippingPerUnit,
       condition: p.condition,
+      maxWaitMs: { shops: 50_000, brickLink: 90_000 },
     });
     await addUsage({ braveQueries: result.web.queries, unlockerLoads: paidLoads(result) });
     return { kind: "result", result };

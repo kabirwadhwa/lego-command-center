@@ -405,6 +405,8 @@ export interface VerifyOptions extends JudgeOptions {
   country?: string | null;
   /** Shared per-scan cap on paid unblocker loads. Omitted = no cap. */
   unlockerBudget?: { remaining: number };
+  /** Time (ms since 1970) at which a waiting person gets the answers there are. Omitted = wait for every page. */
+  answerBy?: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -448,6 +450,36 @@ export async function fetchViaUnlocker(url: string, opts: { country?: string | n
   if (viaFetchApi.ok) useFetchApiUntil = Date.now() + 3600 * 1000;
   // Refused as well: the account or key is the problem, and the first answer says so best.
   return [400, 401, 402, 403].includes(viaFetchApi.status) ? r : viaFetchApi;
+}
+
+/** Loads somebody stopped waiting for: the answer is kept a while for the next one who asks. */
+const lateLoads = new Map<string, Promise<UnlockerResult>>();
+const LATE_KEEP_MS = 10 * 60 * 1000;
+export const STILL_LOADING = "still loading, search again in a minute to see it";
+
+/**
+ * fetchViaUnlocker for a person who is waiting: gives up at `answerBy`, so one
+ * slow shop cannot hold up a whole search. The load goes on in the background
+ * and the next search gets its answer at once, without paying for it twice.
+ */
+export async function fetchViaUnlockerBy(answerBy: number | undefined, url: string, opts: { country?: string | null; fetcher?: typeof fetch } = {}): Promise<UnlockerResult> {
+  if (!answerBy) return fetchViaUnlocker(url, opts);
+  const id = `${opts.country?.toUpperCase() ?? ""} ${url}`;
+  const load = lateLoads.get(id) ?? fetchViaUnlocker(url, opts);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), Math.max(0, answerBy - Date.now()))));
+  const r = await Promise.race([load, late]);
+  clearTimeout(timer);
+  if (r) {
+    lateLoads.delete(id);
+    return r;
+  }
+  if (!lateLoads.has(id)) {
+    lateLoads.set(id, load);
+    const forget = () => lateLoads.get(id) === load && lateLoads.delete(id);
+    void load.then((x) => (x.ok ? void setTimeout(forget, LATE_KEEP_MS).unref?.() : forget()));
+  }
+  return { ok: false, status: 0, html: "", error: STILL_LOADING };
 }
 
 async function withRetry(request: () => Promise<UnlockerResult>): Promise<UnlockerResult> {
@@ -548,9 +580,9 @@ async function unlockerRequest(url: string, opts: { country?: string | null; fet
  * A fetch() that goes through the unblocker, as a visitor from `country`.
  * Throws when the unblocker fails, so callers never mistake an error page for data.
  */
-export function unlockerFetch(country: string, fetcher?: typeof fetch): (url: string, init?: RequestInit) => Promise<Response> {
+export function unlockerFetch(country: string, fetcher?: typeof fetch, answerBy?: number): (url: string, init?: RequestInit) => Promise<Response> {
   return async (url: string) => {
-    const r = await fetchViaUnlocker(url, { country, fetcher });
+    const r = await fetchViaUnlockerBy(answerBy, url, { country, fetcher });
     if (!r.ok) throw new Error(r.status === 404 ? `Bright Data HTTP 404 for ${new URL(url).hostname}` : r.error ?? "unblocker failed");
     let type = "text/html; charset=utf-8";
     try {
@@ -594,23 +626,44 @@ function shopifyInCountry(url: string, html: string, country: string | null | un
  * loaded again through the unblocker and judged with exactly the same rules.
  */
 export async function verifyPage(url: string, setNumber: string, opts: VerifyOptions = {}): Promise<Verification> {
+  return (await startVerify(url, setNumber, opts)).result;
+}
+
+/**
+ * verifyPage in two steps: resolves once our own server is done with the page.
+ * The unblocker, which waits on Bright Data for up to minutes, then runs in `result`.
+ */
+export async function startVerify(url: string, setNumber: string, opts: VerifyOptions = {}): Promise<{ result: Promise<Verification> }> {
   if (OFF_LIMITS.test(url))
-    return { status: "REJECTED", httpStatus: null, finalUrl: url, product: null, pageTitle: null, matchedOn: null, reason: "this site does not allow automated reading", checkedAt: new Date().toISOString() };
+    return { result: Promise.resolve({ status: "REJECTED", httpStatus: null, finalUrl: url, product: null, pageTitle: null, matchedOn: null, reason: "this site does not allow automated reading", checkedAt: new Date().toISOString() }) };
   const direct = await verifyDirect(url, setNumber, opts);
-  if (direct.status !== "BLOCKED" || !unlockerEnabled()) return direct;
+  if (direct.status !== "BLOCKED" || !unlockerEnabled()) return { result: Promise.resolve(direct) };
+  return { result: verifyUnblocked(direct, url, setNumber, opts) };
+}
+
+async function verifyUnblocked(direct: Verification, url: string, setNumber: string, opts: VerifyOptions): Promise<Verification> {
   if (opts.unlockerBudget) {
     if (opts.unlockerBudget.remaining <= 0)
       return { ...direct, reason: `${direct.reason}; unblocker limit for this search reached` };
     opts.unlockerBudget.remaining--;
   }
   const checkedAt = new Date().toISOString();
-  const un = await fetchViaUnlocker(url, { country: opts.country, fetcher: opts.fetcher });
+  let un = await fetchViaUnlockerBy(opts.answerBy, url, { country: opts.country, fetcher: opts.fetcher });
+  if (un.error === STILL_LOADING) return { ...direct, reason: STILL_LOADING, checkedAt, viaUnlocker: true };
   if (!un.ok && (un.status === 404 || un.status === 410) && un.error === "page no longer exists")
     return { ...direct, status: "REJECTED", httpStatus: un.status, reason: "page no longer exists", checkedAt, viaUnlocker: true };
   // A refused key is refused for every page: do not wait for the same answer again in this scan.
   if (!un.ok && un.status === 401 && opts.unlockerBudget) opts.unlockerBudget.remaining = 0;
   if (!un.ok) return { ...direct, reason: `${direct.reason}; unblocker failed (${un.error})`, checkedAt };
-  const judged = judgePage(un.html, setNumber, { url, ...opts });
+  let judged = judgePage(un.html, setNumber, { url, ...opts });
+  if (judged.status === "REJECTED" && /^priced in /.test(judged.reason)) {
+    const local = shopifyInCountry(url, un.html, opts.country);
+    const again = local ? await fetchViaUnlockerBy(opts.answerBy, local, { country: opts.country, fetcher: opts.fetcher }) : null;
+    if (again?.ok) {
+      un = again;
+      judged = judgePage(un.html, setNumber, { url, ...opts });
+    }
+  }
   return {
     ...judged,
     reason: judged.status === "VERIFIED" ? `${judged.reason} · via unblocker` : `${judged.reason} (via unblocker)`,

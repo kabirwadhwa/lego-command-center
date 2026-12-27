@@ -47,6 +47,8 @@ export interface ScoutOptions extends Partial<EvaluationSettings> {
   discoverEveryMs?: number;
   /** False when no search may be spent now (daily budget): known pages only. */
   mayDiscover?: boolean;
+  /** Longest wait for slow shops and for BrickLink, when a person is waiting. Default: wait for every page. */
+  maxWaitMs?: { shops: number; brickLink: number };
 }
 
 export interface ScoredOffer extends RawOffer {
@@ -129,11 +131,12 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
   const searchedRecently = !!opts.discoverEveryMs && !!known.discoveredAt && Date.now() - known.discoveredAt.getTime() < opts.discoverEveryMs;
   const discover = opts.mayDiscover !== false && !searchedRecently;
   const readWeb = opts.includeWeb !== false && (discover || known.pages.length > 0);
+  const from = Date.now();
   const [demand, bl, web] = await Promise.all([
     demandFor(setNumber),
     opts.includeBrickLink === false
       ? Promise.resolve(null)
-      : scanBrickLink(setNumber, { sellerCountries: opts.sellerCountries, condition: wanted, cache: brickLinkFactsCache }),
+      : scanBrickLink(setNumber, { sellerCountries: opts.sellerCountries, condition: wanted, cache: brickLinkFactsCache, answerBy: opts.maxWaitMs && from + opts.maxWaitMs.brickLink }),
     !readWeb
       ? Promise.resolve(null)
       : scanWeb(setNumber, facts.name, {
@@ -144,6 +147,7 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
           unlockerMax: opts.unlockerMax,
           condition: wanted,
           knownPages: known.pages,
+          answerBy: opts.maxWaitMs && from + opts.maxWaitMs.shops,
           discover,
         }),
   ]);

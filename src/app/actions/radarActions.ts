@@ -7,6 +7,7 @@ import { checkRole } from "@/lib/auth";
 import { radarTick, getSettings, sendDigestNow, TickSummary } from "@/services/scouting/radar/radarService";
 import { pinSets } from "@/services/scouting/radar/universe";
 import { sendAlert } from "@/services/scouting/radar/alerts";
+import { testConnections, ConnectionTest } from "@/services/scouting/health";
 
 const EDITORS = [UserRole.ADMIN, UserRole.FAMILY_SELLER];
 
@@ -23,6 +24,7 @@ export interface RadarSettingsInput {
   minConfidence: string;
   targetMarginPct: number;
   sellChannel: string;
+  shippingPerUnit: number;
   hotSize: number;
   warmSize: number;
   hotHours: number;
@@ -61,6 +63,7 @@ export async function saveRadarSettingsAction(p: RadarSettingsInput): Promise<{ 
     minConfidence: ["LOW", "MEDIUM", "HIGH"].includes(p.minConfidence) ? p.minConfidence : "MEDIUM",
     targetMarginPct: Math.max(0, Number(p.targetMarginPct) || 0),
     sellChannel: p.sellChannel || "SHOPIFY",
+    shippingPerUnit: Math.max(0, Number(p.shippingPerUnit) || 0),
     hotSize: clampInt(p.hotSize, 0, 200),
     warmSize: clampInt(p.warmSize, 0, 1000),
     hotHours: clampInt(p.hotHours, 1, 168),
@@ -141,4 +144,10 @@ export async function sendDigestNowAction(): Promise<{ offers: number }> {
   const offers = await sendDigestNow();
   revalidatePath("/scouting");
   return { offers };
+}
+
+/** Asks every outside service a small real question, to show what works right now. */
+export async function testConnectionsAction(): Promise<ConnectionTest[]> {
+  await checkRole(EDITORS);
+  return testConnections();
 }

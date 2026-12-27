@@ -28,18 +28,24 @@ export interface Reference {
   agreeing: number;
 }
 
-/** Picks the selling reference: BrickEconomy, else BrickLink sold, else our own sales. */
-export function pickReference(r: ReferencePrices): Reference {
+/**
+ * Picks the selling reference: BrickEconomy, else BrickLink sold, else our own
+ * sales — the first one that another source confirms. When the sources
+ * disagree, the lowest is used so a wrong value cannot turn a bad deal into a BUY.
+ */
+export function pickReference(r: ReferencePrices, condition: "new" | "used" = "new"): Reference {
   const candidates: Array<[number | null, string]> = [
-    [r.brickEconomyNew, "BrickEconomy value (new)"],
-    [r.brickLinkSoldNew, "BrickLink 6-month sold average (new)"],
+    [r.brickEconomyNew, `BrickEconomy value (${condition})`],
+    [r.brickLinkSoldNew, `BrickLink 6-month sold average (${condition})`],
     [r.ourAvgSale, "Our average sale price"],
   ];
   const known = candidates.filter((c): c is [number, string] => c[0] !== null && c[0] > 0);
   if (known.length === 0) return { price: null, basis: "No reference price", agreeing: 0 };
-  const [price, basis] = known[0];
-  const agreeing = known.filter(([p]) => Math.abs(p - price) / price <= 0.25).length;
-  return { price, basis, agreeing };
+  const agreeWith = (price: number) => known.filter(([p]) => Math.abs(p - price) / price <= 0.25).length;
+  const confirmed = known.find(([p]) => agreeWith(p) >= 2);
+  if (confirmed) return { price: confirmed[0], basis: confirmed[1], agreeing: agreeWith(confirmed[0]) };
+  const [price, basis] = known.reduce((a, b) => (b[0] < a[0] ? b : a));
+  return { price, basis: known.length > 1 ? `${basis} — lowest, the sources disagree` : basis, agreeing: 1 };
 }
 
 export interface DemandContext {
@@ -86,6 +92,10 @@ export interface OfferInput {
   exactMatch: boolean;
   quantityAvailable: number | null;
   availability?: "IN_STOCK" | "OUT_OF_STOCK" | "PREORDER" | "UNKNOWN";
+  /** Delivery cost the shop states; replaces the general shipping setting for this offer. */
+  shipping?: number | null;
+  /** Things to sort out before buying (damaged box, pick-up only…). Never a BUY. */
+  warnings?: string[];
 }
 
 export interface EvaluationSettings {
@@ -142,21 +152,23 @@ export function evaluateOffer(
 
   const netResale =
     ref.price !== null ? r2(ref.price * (1 - fees.variableFeePct) - fees.fixedFee - fees.estimatedShipping) : null;
-  const landed = offer.askPrice + settings.shippingPerUnit;
+  const shipping = offer.shipping ?? settings.shippingPerUnit;
+  const warnings = offer.warnings ?? [];
+  const landed = r2(offer.askPrice + shipping);
   const discountPct = ref.price ? Math.round(((ref.price - offer.askPrice) / ref.price) * 1000) / 10 : null;
   const expectedProfit = netResale !== null ? r2(netResale - landed) : null;
   const maxBuyPrice =
     ref.price !== null && netResale !== null
-      ? r2(netResale - ref.price * (settings.targetMarginPct / 100) - settings.shippingPerUnit)
+      ? r2(netResale - ref.price * (settings.targetMarginPct / 100) - shipping)
       : null;
 
-  // Confidence: how much we trust the comparison, not the deal.
-  let score = 0;
-  if (ref.agreeing >= 2) score += 2;
-  else if (ref.agreeing === 1) score += 1;
-  score += 1; // every shown price is proven (BrickLink lot or live product page)
-  if (offer.exactMatch) score += 1;
-  const confidence: Confidence = score >= 4 ? "HIGH" : score >= 2 ? "MEDIUM" : "LOW";
+  // Confidence: how much we trust the comparison, not the deal. The offer's own
+  // price is always proven; what can be weak is the reference or the match.
+  let confidence: Confidence = ref.agreeing >= 2 ? "HIGH" : "MEDIUM";
+  if (warnings.length || (offer.availability === "UNKNOWN" && confidence === "HIGH")) confidence = "MEDIUM";
+  if (ref.price === null || !offer.exactMatch) confidence = "LOW";
+  reasons.push(...warnings);
+  if (offer.shipping) reasons.push(`Includes €${offer.shipping.toFixed(2)} delivery stated by the shop`);
   if (ref.agreeing >= 2) reasons.push("Reference confirmed by 2+ sources");
   if (offer.availability === "PREORDER") reasons.push("Pre-order");
   if (offer.availability === "UNKNOWN") reasons.push("Page does not state stock");
@@ -170,6 +182,9 @@ export function evaluateOffer(
     reasons.push("Out of stock at this shop right now");
   } else if (ref.price === null) {
     reasons.push("No reference price — cannot judge");
+  } else if (maxBuyPrice !== null && landed <= maxBuyPrice && (warnings.length || q.qty === 0)) {
+    verdict = "MAYBE";
+    reasons.push(warnings.length ? "Good price, but check the note above with the seller first" : "Good price, but there is no need to buy more now");
   } else if (maxBuyPrice !== null && landed <= maxBuyPrice) {
     verdict = "BUY";
     reasons.push(`€${landed.toFixed(2)} is at or under the max buy price €${maxBuyPrice.toFixed(2)}`);

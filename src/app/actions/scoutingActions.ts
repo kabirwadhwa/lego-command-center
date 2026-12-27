@@ -8,12 +8,14 @@ import {
   scoutSet,
   saveOffer,
   fingerprintOf,
+  paidLoads,
   runScoutRule,
   ScoutResult,
   ScoredOffer,
   RuleRunSummary,
   SCOUT_STATUSES,
 } from "@/services/scouting/scoutService";
+import { addUsage } from "@/services/scouting/usage";
 import { searchSets, SearchHit, apiKey } from "@/services/pricing/setFacts/brickEconomyClient";
 
 const EDITORS = [UserRole.ADMIN, UserRole.FAMILY_SELLER];
@@ -78,6 +80,7 @@ export async function scoutAction(p: ScoutParams): Promise<ScoutActionResult> {
       shippingPerUnit: p.shippingPerUnit,
       condition: p.condition,
     });
+    await addUsage({ braveQueries: result.web.queries, unlockerLoads: paidLoads(result) });
     return { kind: "result", result };
   } catch (err) {
     return { kind: "error", error: err instanceof Error ? err.message : String(err) };

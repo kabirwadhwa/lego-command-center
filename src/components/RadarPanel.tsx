@@ -63,6 +63,10 @@ export interface RadarState {
   runs: RadarRunRow[];
   channels: string[];
   unlocker: boolean;
+  /** BrickLink can be read as an EU buyer (through Bright Data or an EU server). */
+  brickLink: boolean;
+  searchKey: boolean;
+  factsKey: boolean;
   openOffers: number;
 }
 
@@ -203,15 +207,14 @@ export default function RadarPanel({ state, canEdit }: { state: RadarState; canE
         </div>
 
         <div className="mt-4 grid gap-4 md:grid-cols-4">
-          <Meter label="Brave searches today" used={state.usage.braveQueries} cap={s.dailyBraveCap} hint="One search per set per web market" />
-          <Meter label="Bright Data loads today (approx.)" used={state.usage.unlockerLoads} cap={s.dailyUnlockerCap} hint="Blocked shops + BrickLink (3 per set) through the unblocker" />
+          <Meter label="Brave searches today" used={state.usage.braveQueries} cap={s.dailyBraveCap} hint="One search per set per web market, about once a day per set; in between the known shops are read again" />
+          <Meter label="Bright Data loads today (approx.)" used={state.usage.unlockerLoads} cap={s.dailyUnlockerCap} hint="Blocked shops (up to 8 per set) + BrickLink (1 per set, 3 the first time) through the unblocker" />
           <Meter label="BrickEconomy refreshes today" used={state.usage.factsCalls} cap={s.dailyFactsCap} hint="List rebuild only; API quota is 100/day shared with Pricing" />
           <div className="text-[11px] text-slate-400">
             <div>Sets scanned today: <span className="text-slate-200">{state.usage.setsScanned}</span> · alerts: <span className="text-slate-200">{state.usage.alerts}</span></div>
             <div>Open radar offers: <span className="text-slate-200">{state.openOffers}</span></div>
             <div>
               Alerts: <span className="text-slate-200">{state.channels.length ? state.channels.join(", ") : "in-app only"}</span>
-              {!state.unlocker && <span className="block text-amber-300">Bright Data off — BrickLink is skipped (prices would lack VAT)</span>}
             </div>
             <div>List rebuilt: {when(s.lastRebuildAt)} · digest: {when(s.lastDigestAt)}</div>
           </div>
@@ -245,6 +248,7 @@ export default function RadarPanel({ state, canEdit }: { state: RadarState; canE
                 ))}
               </select>
             </label>
+            {field("shippingPerUnit", "Delivery to us per unit €", "number", "Counted when the shop does not state its own delivery cost")}
             {field("digestHour", "Daily digest hour (Brussels)")}
           </div>
           <h3 className="mb-3 mt-5 text-xs font-semibold uppercase tracking-wide text-slate-400">Where to look</h3>
@@ -269,7 +273,7 @@ export default function RadarPanel({ state, canEdit }: { state: RadarState; canE
           <p className="mt-3 text-[11px] text-slate-500">
             Rough daily load at these settings: about{" "}
             {Math.round(
-              (form.hotSize * (24 / Math.max(1, form.hotHours)) + form.warmSize * (24 / Math.max(1, form.warmHours))) *
+              (form.hotSize * Math.min(1, 24 / Math.max(1, form.hotHours)) + form.warmSize * Math.min(1, 24 / Math.max(1, form.warmHours))) *
                 Math.max(1, form.countries.split(/[,\s]+/).filter(Boolean).length)
             )}{" "}
             Brave searches if every set is due (capped at {form.dailyBraveCap}). When a cap is reached, scanning pauses until the next UTC day.
@@ -313,7 +317,7 @@ export default function RadarPanel({ state, canEdit }: { state: RadarState; canE
             </button>
           </div>
           <p className="mt-3 text-[11px] text-slate-500">
-            Alert channels are switched on in Railway variables: Slack <code>SLACK_WEBHOOK_URL</code> · Telegram <code>TELEGRAM_BOT_TOKEN</code> +{" "}
+            Phone alerts: register the phone on the <a href="/phone" className="text-sky-300 hover:underline">Phone page</a>. Other channels are switched on in Railway variables: Slack <code>SLACK_WEBHOOK_URL</code> · Telegram <code>TELEGRAM_BOT_TOKEN</code> +{" "}
             <code>TELEGRAM_CHAT_ID</code> · Email <code>RESEND_API_KEY</code> + <code>ALERT_EMAIL_TO</code>.
           </p>
         </section>

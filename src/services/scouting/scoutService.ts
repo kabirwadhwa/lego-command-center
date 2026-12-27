@@ -25,6 +25,9 @@ import {
 } from "./evaluate";
 import { RawOffer, Unverified, scanBrickLink, scanWeb } from "./sources";
 import { aiEnabled } from "./aiVerify";
+import { unlockerEnabled } from "./pageVerify";
+import { brickLinkFactsCache, getKnownPages, saveKnownPages } from "./scoutCache";
+import { addUsage } from "./usage";
 
 export interface ScoutOptions extends Partial<EvaluationSettings> {
   countries?: string[];
@@ -37,6 +40,13 @@ export interface ScoutOptions extends Partial<EvaluationSettings> {
   unlockerMax?: number;
   /** Freshness accepted for BrickEconomy facts (radar uses 7 days to save the 100/day quota). */
   factsTtlMs?: number;
+  /**
+   * Search for new shops only when the last search is older than this; in
+   * between, the known shop pages are read again. Default: always search.
+   */
+  discoverEveryMs?: number;
+  /** False when no search may be spent now (daily budget): known pages only. */
+  mayDiscover?: boolean;
 }
 
 export interface ScoredOffer extends RawOffer {
@@ -52,8 +62,8 @@ export interface ScoutResult {
   > & { retirementSource: string | null; observedAt: string | null };
   reference: Reference & { brickEconomyNew: number | null; brickLinkSoldNew: number | null; ourAvgSale: number | null };
   demand: DemandContext & { velocityPerMonth: number };
-  brickLink: { storesWithStock: number; soldNewUnits6m: number; skippedNonEur: number; error: string | null };
-  web: { queries: number; pagesChecked: number; aiChecked: number; aiEnabled: boolean; unlockerUsed: number; unlockerEnabled: boolean; error: string | null; unverified: Unverified[] };
+  brickLink: { storesWithStock: number; soldNewUnits6m: number; skippedNonEur: number; skippedIncomplete: number; complete: boolean; seenUpTo: number | null; loads: number; error: string | null };
+  web: { discovered: boolean; queries: number; pagesChecked: number; aiChecked: number; aiEnabled: boolean; unlockerUsed: number; unlockerEnabled: boolean; error: string | null; unverified: Unverified[] };
   offers: ScoredOffer[];
   settings: EvaluationSettings;
 }
@@ -92,6 +102,16 @@ export async function demandFor(setNumber: string): Promise<DemandContext & { av
   };
 }
 
+/** Plausible price band around a set's value: keeps accessories, parts and placeholder prices out. */
+export function priceBand(anchor: number): { minPrice: number | null; maxPrice: number | null } {
+  return anchor > 0 ? { minPrice: Math.round(anchor * 0.35), maxPrice: Math.round(anchor * 3) } : { minPrice: null, maxPrice: null };
+}
+
+/** Paid page loads of a scan: BrickLink requests (when they go through the unblocker) + blocked shops. */
+export function paidLoads(r: Pick<ScoutResult, "brickLink" | "web">): number {
+  return (unlockerEnabled() ? r.brickLink.loads : 0) + r.web.unlockerUsed;
+}
+
 /** Scouts one set across BrickLink stores and web shops. */
 export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<ScoutResult> {
   const settings: EvaluationSettings = {
@@ -104,28 +124,42 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
 
   // Plausible price band for this set: keeps accessories, parts and placeholder prices out.
   const anchor = Math.max(facts.rrp ?? 0, facts.currentValueNew ?? 0);
+  const wanted = opts.condition ?? "NEW";
+  const known = opts.includeWeb === false ? { pages: [], discoveredAt: null } : await getKnownPages(setNumber);
+  const searchedRecently = !!opts.discoverEveryMs && !!known.discoveredAt && Date.now() - known.discoveredAt.getTime() < opts.discoverEveryMs;
+  const discover = opts.mayDiscover !== false && !searchedRecently;
+  const readWeb = opts.includeWeb !== false && (discover || known.pages.length > 0);
   const [demand, bl, web] = await Promise.all([
     demandFor(setNumber),
     opts.includeBrickLink === false
       ? Promise.resolve(null)
-      : scanBrickLink(setNumber, { sellerCountries: opts.sellerCountries }),
-    opts.includeWeb === false
+      : scanBrickLink(setNumber, { sellerCountries: opts.sellerCountries, condition: wanted, cache: brickLinkFactsCache }),
+    !readWeb
       ? Promise.resolve(null)
       : scanWeb(setNumber, facts.name, {
           countries: opts.countries?.length ? opts.countries : ["BE", "NL", "DE"],
           hosts: opts.hosts,
           ean: facts.ean ?? null,
-          minPrice: anchor > 0 ? Math.round(anchor * 0.35) : null,
-          maxPrice: anchor > 0 ? Math.round(anchor * 3) : null,
+          ...priceBand(anchor),
           unlockerMax: opts.unlockerMax,
+          condition: wanted,
+          knownPages: known.pages,
+          discover,
         }),
   ]);
+  if (web?.pages && (web.pages.length || known.pages.length)) {
+    await saveKnownPages(setNumber, known, {
+      pages: web.pages,
+      dropped: web.unverified.filter((u) => u.status !== "BLOCKED").map((u) => u.url),
+      // A failed search is tried again at the next scan.
+      discovered: discover && !web.error,
+    });
+  }
 
   const refInputs = { brickEconomyNew: facts.currentValueNew, brickLinkSoldNew: bl?.soldNewAvg ?? null, ourAvgSale: demand.avgSale };
   const reference = pickReference(refInputs);
-  const usedRef = pickReference({ brickEconomyNew: facts.usedValue, brickLinkSoldNew: null, ourAvgSale: null });
+  const usedRef = pickReference({ brickEconomyNew: facts.usedValue, brickLinkSoldNew: bl?.soldUsedAvg ?? null, ourAvgSale: null }, "used");
 
-  const wanted = opts.condition ?? "NEW";
   const raw = [...(bl?.offers ?? []), ...(web?.offers ?? [])].filter((o) => wanted === "ANY" || o.condition === wanted);
 
   const offers: ScoredOffer[] = raw
@@ -167,9 +201,14 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
       storesWithStock: bl?.storesWithStock ?? 0,
       soldNewUnits6m: bl?.soldNewUnits ?? 0,
       skippedNonEur: bl?.skippedNonEur ?? 0,
+      skippedIncomplete: bl?.skippedIncomplete ?? 0,
+      complete: bl?.complete !== false,
+      seenUpTo: bl?.seenUpTo ?? null,
+      loads: bl?.loads ?? 0,
       error: bl?.error ?? null,
     },
     web: {
+      discovered: !!web && discover,
       queries: web?.queries ?? 0,
       pagesChecked: web?.pagesChecked ?? 0,
       aiChecked: web?.aiChecked ?? 0,
@@ -269,8 +308,8 @@ export async function runScoutRule(rule: Rule, trigger: "MANUAL" | "SCHEDULE"): 
   const run = await prisma.scoutRun.create({ data: { ruleId: rule.id, trigger } });
   const sets = splitList(rule.setNumbers).slice(0, Math.max(1, rule.maxSetsPerRun));
   const s: RuleRunSummary = { runId: run.id, setsScouted: 0, webQueries: 0, offersSeen: 0, itemsCreated: 0, qualifying: 0, errors: [] };
-  try {
-    for (const set of sets) {
+  for (const set of sets) {
+    try {
       const res = await scoutSet(set, {
         countries: splitList(rule.countries),
         hosts: splitList(rule.hosts),
@@ -280,10 +319,11 @@ export async function runScoutRule(rule: Rule, trigger: "MANUAL" | "SCHEDULE"): 
         sellChannel: rule.sellChannel,
         targetMarginPct: rule.targetMarginPct,
       });
+      await addUsage({ braveQueries: res.web.queries, unlockerLoads: paidLoads(res) });
       s.setsScouted++;
       s.webQueries += res.web.queries;
       s.offersSeen += res.offers.length;
-      if (res.web.error && res.web.queries > 0) s.errors.push(`${set}: ${res.web.error}`);
+      if (res.web.error && rule.includeWeb) s.errors.push(`${set}: ${res.web.error}`);
       if (res.brickLink.error) s.errors.push(`${set}: ${res.brickLink.error}`);
       for (const o of res.offers) {
         const e = o.evaluation;
@@ -297,16 +337,23 @@ export async function runScoutRule(rule: Rule, trigger: "MANUAL" | "SCHEDULE"): 
         const saved = await saveOffer(res, o, { status: "TO_REVIEW", origin: "AUTO", ruleId: rule.id });
         if (saved.created) s.itemsCreated++;
       }
+    } catch (err) {
+      // One set that fails must not stop the others.
+      s.errors.push(`${set}: ${err instanceof Error ? err.message : String(err)}`);
     }
-    await prisma.scoutRun.update({
-      where: { id: run.id },
-      data: { status: "OK", finishedAt: new Date(), setsScouted: s.setsScouted, webQueries: s.webQueries, offersSeen: s.offersSeen, itemsCreated: s.itemsCreated, error: s.errors.length ? s.errors.slice(0, 5).join(" | ") : null },
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    s.errors.push(msg);
-    await prisma.scoutRun.update({ where: { id: run.id }, data: { status: "ERROR", finishedAt: new Date(), error: msg.slice(0, 1000) } });
   }
+  await prisma.scoutRun.update({
+    where: { id: run.id },
+    data: {
+      status: sets.length > 0 && s.setsScouted === 0 ? "ERROR" : "OK",
+      finishedAt: new Date(),
+      setsScouted: s.setsScouted,
+      webQueries: s.webQueries,
+      offersSeen: s.offersSeen,
+      itemsCreated: s.itemsCreated,
+      error: s.errors.length ? s.errors.slice(0, 5).join(" | ").slice(0, 1000) : null,
+    },
+  });
   await prisma.scoutRule.update({
     where: { id: rule.id },
     data: { lastRunAt: new Date(), lastRunSummary: JSON.stringify(s) },
@@ -320,6 +367,11 @@ export async function runScoutRule(rule: Rule, trigger: "MANUAL" | "SCHEDULE"): 
  * same rule twice.
  */
 export async function runDueRules(trigger: "SCHEDULE" | "MANUAL" = "SCHEDULE"): Promise<RuleRunSummary[]> {
+  // Runs cut off by a restart would otherwise show as running for ever.
+  await prisma.scoutRun.updateMany({
+    where: { status: "RUNNING", startedAt: { lt: new Date(Date.now() - 2 * 3600 * 1000) } },
+    data: { status: "ERROR", finishedAt: new Date(), error: "Interrupted (the server restarted)" },
+  });
   const rules = await prisma.scoutRule.findMany({ where: { active: true } });
   const out: RuleRunSummary[] = [];
   for (const rule of rules) {
@@ -329,7 +381,11 @@ export async function runDueRules(trigger: "SCHEDULE" | "MANUAL" = "SCHEDULE"): 
       data: { lastRunAt: new Date() },
     });
     if (claimed.count === 0) continue;
-    out.push(await runScoutRule(rule, trigger));
+    try {
+      out.push(await runScoutRule(rule, trigger));
+    } catch (err) {
+      console.error(`[scout-rule] ${rule.name}:`, err);
+    }
   }
   return out;
 }

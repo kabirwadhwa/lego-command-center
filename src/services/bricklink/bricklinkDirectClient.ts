@@ -23,6 +23,7 @@ export interface BrickLinkDirectItem {
 export interface BrickLinkDirectListing {
   idInv: number;
   codeNew: "N" | "U";
+  /** S = sealed, C = complete (not stated sealed), B = incomplete. */
   codeComplete: "S" | "C" | "B";
   unitPrice: number;
   currency: string;
@@ -204,12 +205,16 @@ export class BrickLinkDirectClient {
 
     // Find best item match in candidate items
     const queryWithoutSuffix = cleanQuery.replace(/-[0-9]+$/, "").toLowerCase();
-    const exactMatch = candidateType.items.find(
+    const numbered = candidateType.items.find(
       (item) =>
         item.strItemNo.toLowerCase() === cleanQuery.toLowerCase() ||
         item.strItemNo.toLowerCase() === `${cleanQuery.toLowerCase()}-1` ||
         item.strItemNo.toLowerCase().replace(/-[0-9]+$/, "") === queryWithoutSuffix
-    ) || candidateType.items[0];
+    );
+    // Asked for a number: anything else BrickLink suggests is a different set, never a match.
+    const byNumber = /^\d{3,7}(-\d+)?$/.test(cleanQuery) || preferredType === "MINIFIG";
+    if (!numbered && byNumber) return null;
+    const exactMatch = numbered ?? candidateType.items[0];
 
     const parsedNewMin = parseBrickLinkPriceString(exactMatch.mNewMinPrice);
     const parsedNewMax = parseBrickLinkPriceString(exactMatch.mNewMaxPrice);
@@ -396,14 +401,20 @@ export class BrickLinkDirectClient {
     };
   }
 
+  /** Active inventory listings for an item, cheapest first. */
+  async fetchActiveListings(idItem: number, condition: "N" | "U", rpp: number = 50): Promise<BrickLinkDirectListing[]> {
+    return (await this.fetchListings(idItem, condition, rpp)).listings;
+  }
+
   /**
-   * Fetches active inventory listings for an item via catalogifs.ajax.
+   * Active inventory listings via catalogifs.ajax, with how many lots exist in
+   * all. BrickLink serves at most 500 per request.
    */
-  async fetchActiveListings(
+  async fetchListings(
     idItem: number,
     condition: "N" | "U",
-    rpp: number = 50
-  ): Promise<BrickLinkDirectListing[]> {
+    rpp: number = 500
+  ): Promise<{ listings: BrickLinkDirectListing[]; total: number; received: number }> {
     const url = `https://www.bricklink.com/ajax/clone/catalogifs.ajax?itemid=${idItem}&cond=${condition}&rpp=${rpp}`;
 
     const res = await this.fetchImpl(url, {
@@ -420,8 +431,9 @@ export class BrickLinkDirectClient {
     }
 
     const data = await res.json();
+    // An error answer is not "no lots for sale": callers would take every offer for sold.
     if (!data || data.returnCode !== 0 || !Array.isArray(data.list)) {
-      return [];
+      throw new Error(`BrickLink did not return the store listings (code ${data?.returnCode ?? "none"})`);
     }
 
     const listings: BrickLinkDirectListing[] = [];
@@ -455,7 +467,8 @@ export class BrickLinkDirectClient {
       });
     }
 
-    return listings;
+    const total = Number(data.total_count);
+    return { listings, received: data.list.length, total: Number.isFinite(total) ? total : data.list.length };
   }
 
   /**

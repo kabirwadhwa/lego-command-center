@@ -463,7 +463,7 @@ function ResultView({
                       )}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-[11px]" title={o.evidence}>
-                      <span className="text-emerald-400">✓ {o.priceFrom === "LISTING" ? "BrickLink lot" : "live page"}</span>
+                      <span className="text-emerald-400">✓ {o.source === "ADS" ? "asking price" : o.priceFrom === "LISTING" ? "BrickLink lot" : "live page"}</span>
                       {o.aiStatus === "CONFIRMED" && <span className="ml-1 text-sky-300">· AI ✓</span>}
                       <span className="ml-1 text-slate-500">{new Date(o.checkedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</span>
                     </td>

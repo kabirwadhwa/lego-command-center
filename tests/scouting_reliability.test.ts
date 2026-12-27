@@ -264,6 +264,14 @@ describe("BrickLink", () => {
     expect(r.offers).toHaveLength(1);
   });
 
+  it("stores that cannot be read now do not wipe the sold prices we know: the resale value stays right", async () => {
+    const { client } = setup([], { returnCode: 5 });
+    const facts: BrickLinkFacts = { idItem: 9, itemNo: "75192-1", itemName: "Falcon", soldNewAvg: 678.39, soldNewUnits: 97, soldUsedAvg: 461.88 };
+    const cache = (f: BrickLinkFacts | null) => ({ get: async () => f, set: async () => undefined });
+    expect(await scanBrickLink("75192", { client, cache: cache(facts) })).toMatchObject({ offers: [], soldNewAvg: 678.39, soldNewUnits: 97, soldError: null, error: expect.any(String) });
+    expect(await scanBrickLink("75192", { client, cache: cache(null) })).toMatchObject({ soldNewAvg: null, soldError: expect.any(String), error: expect.any(String) });
+  });
+
   it("one offer per store: its best lot, never an incomplete one", async () => {
     const { client } = setup([
       lot({ idInv: 1, codeComplete: "B", mInvSalePrice: "EUR 500.00", strDesc: "no Minifigs" }),

@@ -259,6 +259,7 @@ const NOT_SHOPS = [
   "brickowl.com", // converts prices to the visitor's currency
   "bricksetforyou", "clickmybrick", "brick-it.be", "bricksverhuur", "huurjebricks", "blokjeshuren", "blokkenhuren", "brickfun.be", // rentals
   "pricewatch", "prijsvergelijk", "preisvergleich", "ledenicheur", "dealabs", "mydealz", "pepper.com", "camelcamelcamel", "keepa.com",
+  "marktplaats.", "2dehands.", "2ememain.", "kleinanzeigen.", "vinted.", "leboncoin.", "pricecharting.", // private ads and price lists
   "walmart.com", "target.com", "bestbuy.com", // do not deliver to the EU
 ];
 

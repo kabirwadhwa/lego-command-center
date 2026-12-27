@@ -168,20 +168,25 @@ function SearchTab({ canEdit }: { canEdit: boolean }) {
       const input = value ?? q;
       if (value) setQ(value);
       setSaved({});
-      setRes(
-        await scoutAction({
-          input,
-          countries: split(countries),
-          hosts: split(hosts),
-          sellerCountries: split(sellerCountries),
-          includeBrickLink,
-          includeWeb,
-          condition,
-          sellChannel,
-          targetMarginPct: Number(margin) || 0,
-          shippingPerUnit: Number(shipping.replace(",", ".")) || 0,
-        })
-      );
+      try {
+        setRes(
+          await scoutAction({
+            input,
+            countries: split(countries),
+            hosts: split(hosts),
+            sellerCountries: split(sellerCountries),
+            includeBrickLink,
+            includeWeb,
+            condition,
+            sellChannel,
+            targetMarginPct: Number(margin) || 0,
+            shippingPerUnit: Number(shipping.replace(",", ".")) || 0,
+          })
+        );
+      } catch {
+        // The connection broke, e.g. because the tool was being updated.
+        setRes({ kind: "error", error: "The search was interrupted (no connection, or the tool was just updated). Reload the page and search again." });
+      }
     });
 
   const save = (result: ScoutResult, o: ScoredOffer, status: string) =>

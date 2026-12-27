@@ -8,6 +8,8 @@
  *   1. through the Bright Data unblocker from Belgium (SCRAPER_API_KEY), or
  *   2. directly, when the app itself runs in an EU region
  *      (Railway's RAILWAY_REPLICA_REGION starts with "europe", or BRICKLINK_EU_VIEW=1).
+ * Bright Data does not always keep to Belgium (3 of 7 loads on 27 Dec 2026 came
+ * from the US), so the client checks every answer and asks again (requireEuView).
  * Otherwise no client is returned and callers must not show BrickLink prices.
  */
 import { BrickLinkDirectClient } from "./bricklinkDirectClient";
@@ -25,7 +27,7 @@ export function serverSeesEuPrices(): boolean {
 
 export function euBrickLinkClient(fetcher?: typeof fetch, answerBy?: number): BrickLinkDirectClient | null {
   if (unlockerEnabled())
-    return new BrickLinkDirectClient({ defaultCurrency: "EUR", fetchImpl: unlockerFetch(BRICKLINK_VIEW_COUNTRY, fetcher, answerBy) });
-  if (serverSeesEuPrices()) return new BrickLinkDirectClient({ defaultCurrency: "EUR", fetchImpl: fetcher });
+    return new BrickLinkDirectClient({ defaultCurrency: "EUR", requireEuView: true, fetchImpl: unlockerFetch(BRICKLINK_VIEW_COUNTRY, fetcher, answerBy) });
+  if (serverSeesEuPrices()) return new BrickLinkDirectClient({ defaultCurrency: "EUR", requireEuView: true, fetchImpl: fetcher });
   return null;
 }

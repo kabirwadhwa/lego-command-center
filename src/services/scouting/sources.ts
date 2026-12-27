@@ -24,7 +24,7 @@ import { startVerify, unlockerEnabled, Verification } from "./pageVerify";
 import { euBrickLinkClient, NON_EU_PRICES_ERROR } from "@/services/bricklink/euClient";
 import { aiEnabled, aiVerifyOffer } from "./aiVerify";
 import { lotWarnings } from "./listingText";
-import type { BrickLinkDirectListing } from "@/services/bricklink/bricklinkDirectClient";
+import type { BrickLinkDirectItem, BrickLinkDirectListing } from "@/services/bricklink/bricklinkDirectClient";
 
 export interface RawOffer {
   source: "BRICKLINK" | "WEB";
@@ -68,6 +68,8 @@ export interface BrickLinkScan {
   soldNewAvg: number | null;
   soldNewUnits: number;
   soldUsedAvg?: number | null;
+  /** Why the 6-month sold prices are missing, when they could not be read. */
+  soldError?: string | null;
   storesWithStock: number;
   skippedNonEur: number;
   /** Lots left out because the seller marks them incomplete. */
@@ -123,28 +125,35 @@ export async function scanBrickLink(
   try {
     const cached = (await opts.cache?.get(setNumber).catch(() => null)) ?? null;
     let known: BrickLinkFacts;
-    let guide: Promise<BrickLinkFacts> | null = null;
+    let item: BrickLinkDirectItem | null = null;
     if (cached) known = cached;
     else {
       loads++;
-      const item = await client.resolveItem(setNumber, /^[a-z]/i.test(setNumber) ? "MINIFIG" : "SET");
+      item = await client.resolveItem(setNumber, /^[a-z]/i.test(setNumber) ? "MINIFIG" : "SET");
       if (!item || item.itemType === "PART") return failed("Set not found on BrickLink");
       known = { idItem: item.idItem, itemNo: item.itemNo, itemName: item.itemName, soldNewAvg: null, soldNewUnits: 0, soldUsedAvg: null };
-      const found = known;
-      loads++;
-      guide = client.fetchPriceGuideTab(item.idItem, item, "EUR").then(async (g) => {
-        const avg = (s: typeof g.soldNewSummary) => (s.currencyCode === "EUR" ? s.qtyAvgPrice ?? s.avgPrice : null);
-        const full = { ...found, soldNewAvg: avg(g.soldNewSummary), soldNewUnits: g.soldNewSummary.totalQuantity || g.soldNewSummary.unitQuantity || 0, soldUsedAvg: avg(g.soldUsedSummary) };
-        // An empty price guide can also be a page that did not load right: not worth keeping.
-        if (full.soldNewAvg !== null || full.soldUsedAvg !== null) await opts.cache?.set(setNumber, full).catch(() => undefined);
-        return full;
-      });
     }
     const conditions = opts.condition === "USED" ? (["U"] as const) : opts.condition === "ANY" ? (["N", "U"] as const) : (["N"] as const);
     loads += conditions.length;
+    const listed = Promise.all(conditions.map((c) => client.fetchListings(known.idItem, c, MAX_LOTS)));
+
+    let soldError: string | null = null;
+    const readGuide = async (it: BrickLinkDirectItem): Promise<BrickLinkFacts> => {
+      loads++;
+      const g = await client.fetchEuPriceGuide(it.idItem, it, "EUR", listed.then((all) => all.flatMap((p) => p.listings)));
+      const avg = (s: typeof g.soldNewSummary) => (s.currencyCode === "EUR" ? s.qtyAvgPrice ?? s.avgPrice : null);
+      const full = { ...known, soldNewAvg: avg(g.soldNewSummary), soldNewUnits: g.soldNewSummary.totalQuantity || g.soldNewSummary.unitQuantity || 0, soldUsedAvg: avg(g.soldUsedSummary) };
+      if (full.soldNewAvg !== null || full.soldUsedAvg !== null) await opts.cache?.set(setNumber, full).catch(() => undefined);
+      return full;
+    };
     const [pages, facts] = await Promise.all([
-      Promise.all(conditions.map((c) => client.fetchListings(known.idItem, c, MAX_LOTS))),
-      guide ? guide.catch(() => known) : known,
+      listed,
+      item
+        ? readGuide(item).catch((err) => {
+            soldError = err instanceof Error ? err.message : String(err);
+            return known;
+          })
+        : known,
     ]);
 
     const listings = pages.flatMap((p) => p.listings);
@@ -200,20 +209,23 @@ export async function scanBrickLink(
         warnings: !used && !sealed ? [...warnings, "Not marked as sealed"] : warnings,
       });
     }
+    loads += client.repeats;
     return {
       offers,
       soldNewAvg: facts.soldNewAvg,
       soldNewUnits: facts.soldNewUnits,
       soldUsedAvg: facts.soldUsedAvg,
+      soldError,
       storesWithStock: new Set(listings.map((l) => l.sellerUsername)).size,
       skippedNonEur,
       skippedIncomplete,
       complete,
-      seenUpTo: complete ? null : Math.min(...pages.map((p) => Math.max(0, ...p.listings.map((l) => l.unitPrice)))),
+      seenUpTo: complete ? null : Math.min(...pages.map((p) => Math.max(0, ...p.listings.filter((l) => l.invCurrency === "EUR").map((l) => l.invPrice ?? 0)))),
       loads,
       error: null,
     };
   } catch (err) {
+    loads += client.repeats;
     return failed(err instanceof Error ? err.message : String(err));
   }
 }
@@ -262,6 +274,7 @@ const NOT_SHOPS = [
   "bricksetforyou", "clickmybrick", "brick-it.be", "bricksverhuur", "huurjebricks", "blokjeshuren", "blokkenhuren", "brickfun.be", // rentals
   "pricewatch", "prijsvergelijk", "preisvergleich", "ledenicheur", "dealabs", "mydealz", "pepper.com", "camelcamelcamel", "keepa.com",
   "marktplaats.", "2dehands.", "2ememain.", "kleinanzeigen.", "vinted.", "leboncoin.", "pricecharting.", // private ads and price lists
+  "amazon.", "ebay.com", "ebay.co.uk", // no readable price for us, or not priced in EUR: each would still cost a paid load
   "walmart.com", "target.com", "bestbuy.com", // do not deliver to the EU
 ];
 
@@ -328,6 +341,14 @@ function isListingUrl(url: string): boolean {
   } catch {
     return true;
   }
+}
+
+/** Search engines also index "show in another currency" links, which open the page in that currency. */
+function withoutCurrencyChoice(link: string): string {
+  if (!/[?&](?:SubmitCurrency|id_currency|currency)=/i.test(link)) return link;
+  const u = new URL(link);
+  for (const k of [...u.searchParams.keys()]) if (/^(?:SubmitCurrency|id_currency|currency)$/i.test(k)) u.searchParams.delete(k);
+  return u.toString();
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
@@ -442,7 +463,7 @@ export async function scanWeb(
     const host = hostOf(link);
     if (!host || !/^https?:/i.test(link) || !isShopHost(host) || isListingUrl(link)) return null;
     if (allow.length && !allow.some((a) => host === a || host.endsWith(`.${a}`))) return null;
-    return { url: link, host, title: title.replace(/<[^>]+>/g, ""), country: market };
+    return { url: withoutCurrencyChoice(link), host, title: title.replace(/<[^>]+>/g, ""), country: market };
   };
   const known = (opts.knownPages ?? []).map((p) => candidate(p.url, p.title, p.country));
   let queries = 0;

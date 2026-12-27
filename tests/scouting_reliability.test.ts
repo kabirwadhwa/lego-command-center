@@ -255,6 +255,15 @@ describe("BrickLink", () => {
     return { client: new BrickLinkDirectClient({ fetchImpl }), calls };
   };
 
+  it("sold prices that did not load are reported, not shown as 'never sold'", async () => {
+    const { client } = setup([lot({})]);
+    const inner = (client as unknown as { fetchImpl: (u: string) => Promise<Response> }).fetchImpl;
+    (client as unknown as { fetchImpl: unknown }).fetchImpl = (u: string) => (u.includes("pgtab") ? Promise.resolve(new Response("<html>one moment</html>")) : inner(u));
+    const r = await scanBrickLink("75192", { client });
+    expect(r).toMatchObject({ error: null, soldNewAvg: null, soldError: expect.stringMatching(/did not load/) });
+    expect(r.offers).toHaveLength(1);
+  });
+
   it("one offer per store: its best lot, never an incomplete one", async () => {
     const { client } = setup([
       lot({ idInv: 1, codeComplete: "B", mInvSalePrice: "EUR 500.00", strDesc: "no Minifigs" }),

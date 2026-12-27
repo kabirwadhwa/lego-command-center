@@ -64,7 +64,7 @@ export interface ScoutResult {
   > & { retirementSource: string | null; observedAt: string | null };
   reference: Reference & { brickEconomyNew: number | null; brickLinkSoldNew: number | null; ourAvgSale: number | null };
   demand: DemandContext & { velocityPerMonth: number };
-  brickLink: { storesWithStock: number; soldNewUnits6m: number; skippedNonEur: number; skippedIncomplete: number; complete: boolean; seenUpTo: number | null; loads: number; error: string | null };
+  brickLink: { storesWithStock: number; soldNewUnits6m: number; soldError: string | null; skippedNonEur: number; skippedIncomplete: number; complete: boolean; seenUpTo: number | null; loads: number; error: string | null };
   web: { discovered: boolean; queries: number; pagesChecked: number; aiChecked: number; aiEnabled: boolean; unlockerUsed: number; unlockerEnabled: boolean; error: string | null; unverified: Unverified[] };
   offers: ScoredOffer[];
   settings: EvaluationSettings;
@@ -204,6 +204,7 @@ export async function scoutSet(input: string, opts: ScoutOptions = {}): Promise<
     brickLink: {
       storesWithStock: bl?.storesWithStock ?? 0,
       soldNewUnits6m: bl?.soldNewUnits ?? 0,
+      soldError: bl?.soldError ?? null,
       skippedNonEur: bl?.skippedNonEur ?? 0,
       skippedIncomplete: bl?.skippedIncomplete ?? 0,
       complete: bl?.complete !== false,

@@ -75,4 +75,54 @@ describe("BrickLink is always read as a buyer in Belgium", () => {
     expect(r.offers).toEqual([]);
     expect(r.error).toMatch(/Bright Data HTTP 400/);
   });
+
+  // 27 Dec 2026: asked for Belgium, Bright Data answered 3 of 7 loads from the US.
+  // Same lot, same minute: EUR 280.99 for an EU visitor, EUR 236.126 for an American one.
+  describe("when Bright Data does not keep to Belgium", () => {
+    const eu = [280.99, 299.95, 299, 300, 313.31, 261];
+    const us = [236.126, 247.8926, 251.2605, 252.1008, 263.2857, 261];
+    const lots = (prices: number[], shown: string) => ({
+      returnCode: 0,
+      list: prices.map((p, i) => ({ idInv: i + 1, codeNew: "N", codeComplete: "S", n4Qty: 1, mInvSalePrice: `EUR ${p}`, mDisplaySalePrice: `${shown}${p}`, strSellerUsername: `s${i}`, strStorename: `S${i}`, strSellerCountryCode: "DE" })),
+    });
+    const table = (avg: number) => `<TABLE CLASS="pcipgSummaryTable"><TR><TD>Times Sold:</TD><TD><b>12</b></TD></TR><TR><TD>Total Qty:</TD><TD><b>15</b></TD></TR><TR><TD>Qty Avg Price:</TD><TD><b>EUR ${avg}</b></TD></TR></TABLE>`;
+    const guide = (prices: number[], avg: number) => `<html>${table(avg)}${prices.map((p) => `<tr><td></td><td colspan=2>1</td><td>EUR ${p.toFixed(2)}</td></tr>`).join("")}<td>~EUR 999.99</td></html>`;
+    /** Answers in turn; the last one repeats. */
+    const run = async (listings: object[], guides: string[]) => {
+      process.env.SCRAPER_API_KEY = "k";
+      const urls: string[] = [];
+      const next = <T,>(a: T[]) => (a.length > 1 ? a.shift()! : a[0]);
+      const fetcher = (async (_: string, init?: RequestInit) => {
+        const { url } = JSON.parse(String(init?.body));
+        urls.push(url);
+        if (url.includes("searchproduct")) return new Response(JSON.stringify(search));
+        return new Response(url.includes("catalogifs") ? JSON.stringify(next(listings)) : next(guides));
+      }) as unknown as typeof fetch;
+      const saved: unknown[] = [];
+      const r = await scanBrickLink("10326", { fetcher, cache: { get: async () => null, set: async (_, f) => void saved.push(f) } });
+      return { r, urls, saved };
+    };
+
+    it("asks again until the prices are an EU buyer's, whatever EU currency they are shown in", async () => {
+      const { r, urls } = await run([lots(us, "US $"), lots(us, "US $"), lots(eu, "RON ")], [guide(eu, 278.77)]);
+      expect(r).toMatchObject({ error: null, soldError: null, soldNewAvg: 278.77, loads: 5 });
+      expect(r.offers.map((o) => o.askPrice)).toEqual(eu);
+      expect(new Set(urls).size).toBe(urls.length); // never the same address twice: a stored answer would come back
+    });
+
+    it("shows no BrickLink price at all when every answer is a non-EU buyer's", async () => {
+      const { r } = await run([lots(us, "US $")], [guide(eu, 278.77)]);
+      expect(r).toMatchObject({ offers: [], soldNewAvg: null, error: expect.stringMatching(/without VAT/) });
+    });
+
+    it("sold prices count only when their page shows the same lots at the same prices", async () => {
+      const { r, saved } = await run([lots(eu, "EUR ")], [guide(us, 234.26), guide(eu, 278.77)]);
+      expect(r).toMatchObject({ soldNewAvg: 278.77, soldError: null });
+      expect(saved).toMatchObject([{ soldNewAvg: 278.77 }]);
+      const never = await run([lots(eu, "EUR ")], [guide(us, 234.26)]);
+      expect(never.r).toMatchObject({ error: null, soldNewAvg: null, soldError: expect.stringMatching(/without VAT/) });
+      expect(never.r.offers).toHaveLength(6);
+      expect(never.saved).toEqual([]);
+    });
+  });
 });

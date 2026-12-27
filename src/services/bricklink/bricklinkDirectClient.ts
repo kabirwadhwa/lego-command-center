@@ -123,6 +123,12 @@ export async function assertNotBlocked(res: Response, what: string): Promise<voi
   }
 }
 
+/** BrickLink converts prices to the currency of the visitor's country. These are the EU's. */
+const EU_DISPLAY_PRICE = /^\s*~?\s*(?:EUR|RON|PLN|CZK|DKK|SEK|HUF|BGN)\b/i;
+/** Loads of the same answer before giving up on being seen as an EU buyer. */
+const EU_VIEW_ATTEMPTS = 5;
+export const NOT_AN_EU_VIEW = "BrickLink kept answering as to a buyer outside the EU, without VAT, so its prices are not shown. Search again.";
+
 export type BrickLinkFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export class BrickLinkDirectClient {
@@ -134,8 +140,13 @@ export class BrickLinkDirectClient {
    * (e.g. EUR 299.99 from an Italian store appears as EUR 245.89 = 299.99 / 1.22).
    */
   private fetchImpl: BrickLinkFetch;
+  /** Check that BrickLink really saw an EU buyer, and ask again when it did not. */
+  private requireEuView: boolean;
+  /** Extra requests made because an answer was not an EU buyer's. */
+  repeats = 0;
 
-  constructor(options?: { defaultCurrency?: "EUR" | "USD"; userAgent?: string; fetchImpl?: BrickLinkFetch }) {
+  constructor(options?: { defaultCurrency?: "EUR" | "USD"; userAgent?: string; fetchImpl?: BrickLinkFetch; requireEuView?: boolean }) {
+    this.requireEuView = options?.requireEuView ?? false;
     this.fetchImpl = options?.fetchImpl ?? ((url, init) => fetch(url, init));
     this.defaultCurrency = options?.defaultCurrency || "EUR";
     this.userAgent =
@@ -260,16 +271,19 @@ export class BrickLinkDirectClient {
   async fetchPriceGuideTab(
     idItem: number,
     item: BrickLinkDirectItem,
-    currencyCode: "EUR" | "USD" = this.defaultCurrency
+    currencyCode: "EUR" | "USD" = this.defaultCurrency,
+    attempt = 0
   ): Promise<{
     soldNewSummary: BrickLinkPriceGuideSummary;
     soldUsedSummary: BrickLinkPriceGuideSummary;
     stockNewSummary: BrickLinkPriceGuideSummary;
     stockUsedSummary: BrickLinkPriceGuideSummary;
     soldTransactions: BrickLinkDirectSaleTransaction[];
+    /** Prices of the lots for sale that are in EUR themselves, not converted. */
+    eurStockPrices: number[];
   }> {
     const currencyParam = currencyCode === "USD" ? 1 : 2;
-    const url = `https://www.bricklink.com/v2/catalog/catalogitem_pgtab.page?idItem=${idItem}&currency=${currencyParam}`;
+    const url = `https://www.bricklink.com/v2/catalog/catalogitem_pgtab.page?idItem=${idItem}&currency=${currencyParam}${attempt ? `&_=${attempt}` : ""}`;
 
     const res = await this.fetchImpl(url, {
       headers: {
@@ -287,6 +301,8 @@ export class BrickLinkDirectClient {
     // 1. Parse the 4 pcipgSummaryTable instances:
     // [0] = Sold New, [1] = Sold Used, [2] = Stock New, [3] = Stock Used
     const summaryMatches = [...html.matchAll(/<TABLE[^>]*CLASS=["']?pcipgSummaryTable["']?[^>]*>([\s\S]*?)<\/TABLE>/gi)];
+    // A page without the tables (robot check, half-loaded) is not "never sold".
+    if (!summaryMatches.length && !/unavailable/i.test(html)) throw new Error("BrickLink's price guide did not load");
 
     const parseSummaryTable = (
       tableHtml: string | undefined,
@@ -398,6 +414,7 @@ export class BrickLinkDirectClient {
       stockNewSummary,
       stockUsedSummary,
       soldTransactions,
+      eurStockPrices: [...html.matchAll(/<td[^>]*>(?:&nbsp;|\s)*EUR(?:&nbsp;|\s)*([\d.,]+)/gi)].map((m) => Number(m[1].replace(/,/g, ""))),
     };
   }
 
@@ -415,25 +432,14 @@ export class BrickLinkDirectClient {
     condition: "N" | "U",
     rpp: number = 500
   ): Promise<{ listings: BrickLinkDirectListing[]; total: number; received: number }> {
-    const url = `https://www.bricklink.com/ajax/clone/catalogifs.ajax?itemid=${idItem}&cond=${condition}&rpp=${rpp}`;
-
-    const res = await this.fetchImpl(url, {
-      headers: {
-        "User-Agent": this.userAgent,
-        Accept: "application/json, text/javascript, */*; q=0.01",
-        "X-Requested-With": "XMLHttpRequest",
-      },
-    });
-
-    await assertNotBlocked(res, "store listings");
-    if (!res.ok) {
-      throw new Error(`BrickLink catalogifs request failed with HTTP ${res.status}`);
-    }
-
-    const data = await res.json();
-    // An error answer is not "no lots for sale": callers would take every offer for sold.
-    if (!data || data.returnCode !== 0 || !Array.isArray(data.list)) {
-      throw new Error(`BrickLink did not return the store listings (code ${data?.returnCode ?? "none"})`);
+    let data = await this.requestListings(idItem, condition, rpp, 0);
+    if (this.requireEuView) {
+      const euView = (d: typeof data) => d.list.every((raw) => !raw.mDisplaySalePrice || EU_DISPLAY_PRICE.test(String(raw.mDisplaySalePrice)));
+      for (let attempt = 1; !euView(data); attempt++) {
+        if (attempt >= EU_VIEW_ATTEMPTS) throw new Error(NOT_AN_EU_VIEW);
+        this.repeats++;
+        data = await this.requestListings(idItem, condition, rpp, attempt);
+      }
     }
 
     const listings: BrickLinkDirectListing[] = [];
@@ -471,6 +477,48 @@ export class BrickLinkDirectClient {
     return { listings, received: data.list.length, total: Number.isFinite(total) ? total : data.list.length };
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private async requestListings(idItem: number, condition: "N" | "U", rpp: number, attempt: number): Promise<{ list: any[]; total_count?: unknown }> {
+    const url = `https://www.bricklink.com/ajax/clone/catalogifs.ajax?itemid=${idItem}&cond=${condition}&rpp=${rpp}${attempt ? `&_=${attempt}` : ""}`;
+
+    const res = await this.fetchImpl(url, {
+      headers: {
+        "User-Agent": this.userAgent,
+        Accept: "application/json, text/javascript, */*; q=0.01",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+    });
+
+    await assertNotBlocked(res, "store listings");
+    if (!res.ok) {
+      throw new Error(`BrickLink catalogifs request failed with HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    // An error answer is not "no lots for sale": callers would take every offer for sold.
+    if (!data || data.returnCode !== 0 || !Array.isArray(data.list)) {
+      throw new Error(`BrickLink did not return the store listings (code ${data?.returnCode ?? "none"})`);
+    }
+    return data;
+  }
+
+  /**
+   * The price guide as an EU buyer sees it. The page does not say for whom it was
+   * made, but it holds the lots for sale: they must have the prices of `listings`.
+   */
+  async fetchEuPriceGuide(idItem: number, item: BrickLinkDirectItem, currencyCode: "EUR" | "USD", listings: Promise<BrickLinkDirectListing[]>) {
+    for (let attempt = 0; ; attempt++) {
+      const [guide, lots] = await Promise.all([this.fetchPriceGuideTab(idItem, item, currencyCode, attempt), listings]);
+      const eur = lots.filter((l) => l.invCurrency === "EUR" && l.invPrice);
+      if (!this.requireEuView || eur.length < 5 || !guide.eurStockPrices.length) return guide;
+      const known = new Set(guide.eurStockPrices.map((p) => p.toFixed(2)));
+      const missing = eur.filter((l) => !known.has(l.invPrice!.toFixed(2))).length;
+      if (missing <= Math.max(1, eur.length * 0.1)) return guide;
+      if (attempt + 1 >= EU_VIEW_ATTEMPTS) throw new Error(NOT_AN_EU_VIEW);
+      this.repeats++;
+    }
+  }
+
   /**
    * Full end-to-end lookup: resolves item, fetches 6-month price guide & completed sales,
    * and fetches active stock listings.
@@ -483,9 +531,10 @@ export class BrickLinkDirectClient {
     const item = await this.resolveItem(query, preferredType);
     if (!item) return null;
 
+    const newListings = this.fetchActiveListings(item.idItem, "N", 50).catch(() => []);
     const [pgResult, newStockListings, usedStockListings] = await Promise.all([
-      this.fetchPriceGuideTab(item.idItem, item, currencyCode),
-      this.fetchActiveListings(item.idItem, "N", 50).catch(() => []),
+      this.fetchEuPriceGuide(item.idItem, item, currencyCode, newListings),
+      newListings,
       this.fetchActiveListings(item.idItem, "U", 50).catch(() => []),
     ]);
 

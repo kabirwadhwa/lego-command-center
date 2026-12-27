@@ -222,7 +222,7 @@ function SearchTab({ canEdit }: { canEdit: boolean }) {
           </label>
           <label className="flex flex-col gap-1">
             Only these shops (optional)
-            <input value={hosts} onChange={(e) => setHosts(e.target.value)} placeholder="bol.com, amazon.nl…" className={input} />
+            <input value={hosts} onChange={(e) => setHosts(e.target.value)} placeholder="bol.com, proshop.nl…" className={input} />
           </label>
           <label className="flex flex-col gap-1">
             BrickLink seller countries (empty = all)
@@ -365,7 +365,7 @@ function ResultView({
         <div className="text-xs text-slate-400">
           <p className="mb-1 font-semibold uppercase tracking-wide text-slate-500">What we can sell it for</p>
           <p>BrickEconomy (new): <span className="text-slate-200">{eur(r.reference.brickEconomyNew)}</span></p>
-          <p>BrickLink sold 6 m (new): <span className="text-slate-200">{eur(r.reference.brickLinkSoldNew)}</span> <span className="text-slate-500">({r.brickLink.soldNewUnits6m} units)</span></p>
+          <p>BrickLink sold 6 m (new): <span className="text-slate-200">{eur(r.reference.brickLinkSoldNew)}</span> {r.brickLink.soldError ? <span className="text-amber-400" title={r.brickLink.soldError}>(could not be read now, search again)</span> : <span className="text-slate-500">({r.brickLink.soldNewUnits6m} units)</span>}</p>
           <p>Our average sale (90 d): <span className="text-slate-200">{eur(r.reference.ourAvgSale)}</span></p>
           <p className="mt-1 text-white">
             Reference: <b>{eur(r.reference.price)}</b> <span className="text-slate-500">— {r.reference.basis}</span>

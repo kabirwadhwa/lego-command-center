@@ -17,10 +17,10 @@ import { BolApiError, BolClient, BolOrder, bolEnvConfigured, keptQty, orderTotal
 const SYNC_ID = "bol";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-/** The owner wants a weekly check; the bol page can read at any moment. */
-const INTERVAL_MS = 7 * DAY;
-/** After a failed read. */
-const RETRY_MS = 60 * MINUTE;
+/** Chosen by the owner; the bol page can read at any moment. */
+const INTERVAL_MS = 30 * MINUTE;
+/** After a failed read. Never longer than INTERVAL_MS: it also spaces the successful reads. */
+const RETRY_MS = 30 * MINUTE;
 const HISTORY_DAYS = 89; // bol keeps three months
 const FRESH_MS = DAY; // older news (first import, long outage) is stored without a push
 const SHIPMENT_CHECK_MS = 60 * MINUTE;
@@ -317,7 +317,7 @@ export async function recordBolSyncFailure(err: unknown): Promise<string> {
 
 let lastTry = 0;
 
-/** Called every minute by the server; reads bol when a week has passed. Silent while bol is not configured. */
+/** Called every minute by the server; reads bol when the last read is 30 minutes old. Silent while bol is not configured. */
 export async function bolTick(): Promise<void> {
   if (!bolEnvConfigured() || Date.now() - lastTry < RETRY_MS) return;
   try {

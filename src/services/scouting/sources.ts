@@ -122,14 +122,18 @@ export async function scanBrickLink(
   } = {}
 ): Promise<BrickLinkScan> {
   let loads = 0;
+  // Sold prices read on an earlier day still count when the stores cannot be read now.
+  let remembered: BrickLinkFacts | null = null;
   const failed = (error: string): BrickLinkScan => ({
-    offers: [], soldNewAvg: null, soldNewUnits: 0, soldUsedAvg: null, storesWithStock: 0, skippedNonEur: 0, complete: false, loads, error,
+    offers: [], soldNewAvg: remembered?.soldNewAvg ?? null, soldNewUnits: remembered?.soldNewUnits ?? 0, soldUsedAvg: remembered?.soldUsedAvg ?? null,
+    soldError: remembered ? null : error, storesWithStock: 0, skippedNonEur: 0, complete: false, loads, error,
   });
   // Seen as a buyer in Belgium, so prices include the seller's VAT exactly as the store shows them.
   const client = opts.client ?? euBrickLinkClient(opts.fetcher, opts.answerBy);
   if (!client) return failed(NON_EU_PRICES_ERROR);
   try {
     const cached = (await opts.cache?.get(setNumber).catch(() => null)) ?? null;
+    remembered = cached;
     let known: BrickLinkFacts;
     let item: BrickLinkDirectItem | null = null;
     if (cached) known = cached;

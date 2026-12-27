@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { RefreshCw, Upload, CheckCircle2, AlertTriangle, Link2 } from "lucide-react";
-import { saveSheetSyncConfigAction, runSheetSyncAction, importWorkbookRowsAction } from "@/app/actions/sheetSyncActions";
+import { saveSheetSyncConfigAction, runSheetSyncAction, importWorkbookRowsAction, importSheetSalesAction } from "@/app/actions/sheetSyncActions";
 import type { SyncSummary } from "@/services/sheetSync/applySync";
 
 type Cell = string | number | boolean | null;
@@ -79,7 +79,17 @@ export default function SheetSyncClient({
       const wb = XLSX.read(await file.arrayBuffer(), { sheets: ["LOTS", "SALES", "ENRICHMENT"], cellDates: false });
       const grid = (n: string) => (wb.Sheets[n] ? compact(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null }) as Cell[][]) : null);
       const lots = grid("LOTS");
-      if (!lots) throw new Error("No LOTS tab found in this file.");
+      if (!lots) {
+        const sales = grid("SALES");
+        if (!sales) throw new Error("No LOTS or SALES tab found in this file.");
+        setBusy("Updating the sales history from the file…");
+        start(async () => {
+          const r = await importSheetSalesAction({ fileName: file.name, sales });
+          setBusy("");
+          setMsg(r.success ? { ok: true, text: `Imported ${r.sales} sales (${r.lines} lines). Lots and stock were not in this file and stay as they are.` } : { ok: false, text: r.error });
+        });
+        return;
+      }
       setBusy("Updating stock from the file…");
       start(async () => {
         const r = await importWorkbookRowsAction({ fileName: file.name, lots, sales: grid("SALES"), enrichment: grid("ENRICHMENT") });

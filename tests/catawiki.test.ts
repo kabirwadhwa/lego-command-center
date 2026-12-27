@@ -1,7 +1,8 @@
 import { exportTime, parseManualSets, parseOrdersFile, readTitle, FileCell } from "@/services/catawiki/ordersFile";
-import { averageCost, changesMessage, compareUpload, importCatawikiOrders, pairSheetSales, rebuildCatawikiSales, setCatawikiSets } from "@/services/catawiki/catawikiSales";
+import { changesMessage, compareUpload, importCatawikiOrders, pairSheetSales, rebuildCatawikiSales, setCatawikiSets } from "@/services/catawiki/catawikiSales";
 import { APPROVAL_UNITS, outgoingUnits, shortChannelSets, updateChannelStock, waitingChannelStock } from "@/services/marketplace/channelStock";
 import { loadSales, saleFigures, summarise, PerfSale } from "@/services/performance/salesPerformance";
+import { averageCost } from "@/services/performance/lotCosts";
 import { isPushEndpoint } from "@/services/notifications/pushService";
 import prisma, { pool } from "@/lib/prisma";
 
@@ -98,11 +99,12 @@ describe("changes and cost", () => {
   it("keeps shipping out of profit and unknown cost out of the margin", () => {
     const item = { productId: "p", setNumber: "1", name: "x", quantity: 1, revenue: 100, unitCost: 50 as number | null };
     const sale: PerfSale = { channel: "CATAWIKI", date: new Date("2026-10-31T23:30:00Z"), gross: 110, shippingCharged: 10, shippingCost: 0, discount: 0, fees: 13.5, net: 96.5, complete: true, items: [item] };
-    expect(saleFigures(sale)).toEqual({ value: 100, cost: 50, profit: 36.5, units: 1 });
+    const vat = (100 * 0.21) / 1.21;
+    expect(saleFigures(sale)).toMatchObject({ value: 100, cost: 50, vat: expect.closeTo(vat), profit: expect.closeTo(36.5 - vat), units: 1 });
     const s = summarise([sale, { ...sale, date: new Date("2026-12-05"), items: [{ ...item, unitCost: null }] }]);
-    expect(s.total).toMatchObject({ sales: 2, value: 200, valueWithCost: 100, profit: 36.5 });
+    expect(s.total).toMatchObject({ sales: 2, value: 200, valueWithCost: 100, profit: expect.closeTo(36.5 - vat) });
     expect(s.months.map((m) => m.month)).toEqual(["2026-11", "2026-12"]); // Belgian time
-    expect(s.products[0].profit).toBeNull();
+    expect(s.products[0]).toMatchObject({ units: 2, unitsWithCost: 1, cost: 50 });
   });
 });
 

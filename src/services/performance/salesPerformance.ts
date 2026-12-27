@@ -3,17 +3,23 @@
  *
  * - Sales value leaves out shipping charged to the buyer. That money is assumed
  *   to be spent on shipping, because the real shipping cost is mostly unknown.
- * - Profit is before VAT and only covers sales whose cost is known. An unknown
- *   cost is never counted as zero; the coverage is reported instead.
+ * - Refunds are taken off; sales that were refunded completely do not count.
+ * - Profit is after channel fees and VAT, and only covers sales whose cost is known. An
+ *   unknown cost is never counted as zero; the coverage is reported instead.
+ * - VAT is an estimate at the Belgian rate: on the whole price, or only on the difference with the
+ *   purchase price for sets bought under the margin scheme. Private stock carries no VAT.
+ * - ROI is profit divided by what the sold sets cost.
  * - Cancelled sales and sheet sales that are also in a marketplace file do not count.
  */
 
 import prisma from "@/lib/prisma";
-import { MarketplaceType } from "@prisma/client";
+import { MarketplaceType, Prisma } from "@prisma/client";
 import { isSold, readTitle } from "@/services/catawiki/ordersFile";
 import { UNMATCHED_SHEET_SALE } from "@/services/catawiki/catawikiSales";
+import { CostLot, costOf, loadCostLots } from "./lotCosts";
 
 export const DAY = 24 * 3600 * 1000;
+export const VAT_RATE = 0.21;
 
 export interface PerfItem {
   productId: string;
@@ -22,6 +28,10 @@ export interface PerfItem {
   quantity: number;
   revenue: number;
   unitCost: number | null;
+  /** Part of the cost bought under the margin scheme, 0 to 1. */
+  marginShare?: number;
+  /** Private stock: no VAT on the sale. */
+  personal?: boolean;
 }
 
 export interface PerfSale {
@@ -31,6 +41,7 @@ export interface PerfSale {
   shippingCharged: number;
   shippingCost: number;
   discount: number;
+  refunded?: number;
   fees: number | null;
   net: number | null;
   /** False when part of the sale is not matched to a product. */
@@ -44,21 +55,38 @@ export interface Totals {
   value: number;
   fees: number;
   feesUnknown: number;
+  vat: number;
+  /** Money left after fees, shipping and VAT, before the sets are paid. */
+  kept: number;
   profit: number;
   /** Sales value of the sales whose cost is known: profit and margin are about these. */
   valueWithCost: number;
   cost: number;
 }
 
-const emptyTotals = (): Totals => ({ sales: 0, units: 0, value: 0, fees: 0, feesUnknown: 0, profit: 0, valueWithCost: 0, cost: 0 });
+const emptyTotals = (): Totals => ({ sales: 0, units: 0, value: 0, fees: 0, feesUnknown: 0, vat: 0, kept: 0, profit: 0, valueWithCost: 0, cost: 0 });
+
+/** Profit per euro paid. */
+export const roi = (t: { profit: number; cost: number }) => (t.cost > 0 ? t.profit / t.cost : null);
+
+export const costKnown = (s: PerfSale) => s.complete && s.items.length > 0 && s.items.every((i) => i.unitCost !== null && i.unitCost > 0);
 
 export function saleFigures(s: PerfSale) {
-  const value = s.gross - s.shippingCharged;
-  const known = s.complete && s.items.length > 0 && s.items.every((i) => i.unitCost !== null && i.unitCost > 0);
-  const cost = known ? s.items.reduce((a, i) => a + i.quantity * i.unitCost!, 0) : null;
-  // What is left of the money received. Shipping income pays for shipping, unless the real cost is already taken off.
-  const kept = (s.net ?? s.gross - (s.fees ?? 0) - s.shippingCost) - (s.shippingCost > 0 ? 0 : s.shippingCharged);
-  return { value, cost, profit: cost === null ? null : kept - cost, units: s.items.reduce((a, i) => a + i.quantity, 0) || 1 };
+  const refunded = s.refunded ?? 0;
+  const value = Math.max(0, s.gross - s.shippingCharged - refunded);
+  const itemsRevenue = s.items.reduce((a, i) => a + i.revenue, 0);
+  const items = s.items.map((i) => {
+    const share = itemsRevenue > 0 ? i.revenue / itemsRevenue : 1 / s.items.length;
+    const cost = i.unitCost === null || i.unitCost <= 0 ? null : i.quantity * i.unitCost;
+    const taxed = i.personal ? 0 : Math.max(0, value * share - (cost ?? 0) * (i.marginShare ?? 0));
+    return { share, cost, vat: (taxed * VAT_RATE) / (1 + VAT_RATE) };
+  });
+  const vat = items.length ? items.reduce((a, i) => a + i.vat, 0) : (value * VAT_RATE) / (1 + VAT_RATE);
+  // Shipping income pays for shipping, unless the real cost is already taken off.
+  const received = (s.net ?? s.gross - (s.fees ?? 0) - s.shippingCost) - refunded - (s.shippingCost > 0 ? 0 : s.shippingCharged);
+  const kept = received - vat;
+  const cost = costKnown(s) ? items.reduce((a, i) => a + i.cost!, 0) : null;
+  return { value, vat, kept, cost, profit: cost === null ? null : kept - cost, units: s.items.reduce((a, i) => a + i.quantity, 0) || 1, items, received };
 }
 
 function add(t: Totals, s: PerfSale) {
@@ -66,6 +94,8 @@ function add(t: Totals, s: PerfSale) {
   t.sales++;
   t.units += f.units;
   t.value += f.value;
+  t.vat += f.vat;
+  t.kept += f.kept;
   if (s.fees === null) t.feesUnknown++;
   else t.fees += s.fees;
   if (f.profit !== null) {
@@ -81,6 +111,9 @@ export interface ProductRow {
   name: string;
   units: number;
   value: number;
+  /** Units sold in sales with a known cost: cost and profit are about these. */
+  unitsWithCost: number;
+  cost: number | null;
   profit: number | null;
   lastSale: Date;
 }
@@ -91,7 +124,7 @@ export function summarise(sales: PerfSale[]) {
   const total = emptyTotals();
   const channels = new Map<string, Totals>();
   const months = new Map<string, Record<string, number>>();
-  const products = new Map<string, ProductRow & { unknown: boolean }>();
+  const products = new Map<string, ProductRow>();
   for (const s of sales) {
     add(total, s);
     if (!channels.has(s.channel)) channels.set(s.channel, emptyTotals());
@@ -102,17 +135,19 @@ export function summarise(sales: PerfSale[]) {
     m[s.channel] = (m[s.channel] ?? 0) + f.value;
     months.set(month, m);
 
-    const itemsRevenue = s.items.reduce((a, i) => a + i.revenue, 0);
-    for (const i of s.items) {
-      const p = products.get(i.productId) ?? { ...i, units: 0, value: 0, profit: 0, lastSale: s.date, unknown: false };
-      const share = itemsRevenue > 0 ? i.revenue / itemsRevenue : 1 / s.items.length;
+    s.items.forEach((i, n) => {
+      const p = products.get(i.productId) ?? { ...i, units: 0, value: 0, unitsWithCost: 0, cost: null, profit: null, lastSale: s.date };
+      const { share, cost, vat } = f.items[n];
       p.units += i.quantity;
-      p.value += i.revenue;
-      if (f.profit === null) p.unknown = true;
-      else p.profit = (p.profit ?? 0) + (f.profit + f.cost!) * share - i.quantity * i.unitCost!;
+      p.value += f.value * share;
+      if (f.profit !== null) {
+        p.unitsWithCost += i.quantity;
+        p.cost = (p.cost ?? 0) + cost!;
+        p.profit = (p.profit ?? 0) + f.received * share - vat - cost!;
+      }
       if (s.date > p.lastSale) p.lastSale = s.date;
       products.set(i.productId, p);
-    }
+    });
   }
   return {
     total,
@@ -125,11 +160,27 @@ export function summarise(sales: PerfSale[]) {
         name: p.name,
         units: p.units,
         value: p.value,
-        profit: p.unknown ? null : p.profit,
+        unitsWithCost: p.unitsWithCost,
+        cost: p.cost,
+        profit: p.profit,
         lastSale: p.lastSale,
       }))
       .sort((a, b) => b.value - a.value),
   };
+}
+
+/** Money in and out per month, for months in the period. */
+export function moneyByMonth(sales: PerfSale[], bought: { date: Date; cost: number }[]) {
+  const months = new Map<string, Record<string, number>>();
+  const put = (date: Date, key: string, amount: number) => {
+    const month = monthKey.format(date).slice(0, 7);
+    const m = months.get(month) ?? {};
+    m[key] = (m[key] ?? 0) + amount;
+    months.set(month, m);
+  };
+  for (const s of sales) put(s.date, "IN", saleFigures(s).value);
+  for (const b of bought) put(b.date, "OUT", b.cost);
+  return fillMonths(months);
 }
 
 /** Months without a sale stay visible. */
@@ -153,33 +204,68 @@ function fillMonths(months: Map<string, Record<string, number>>) {
 /* Loading                                                             */
 /* ------------------------------------------------------------------ */
 
-export async function loadSales(opts: { from?: Date | null; to?: Date; channel?: string | null } = {}): Promise<PerfSale[]> {
-  const channel = opts.channel
-    ? { marketplaceId: opts.channel === "OFFLINE" ? null : (opts.channel as MarketplaceType) }
-    : {};
-  const rows = await prisma.sale.findMany({
-    where: { status: "COMPLETED", duplicateOf: null, ...channel, saleDate: { ...(opts.from ? { gte: opts.from } : {}), ...(opts.to ? { lt: opts.to } : {}) } },
-    include: { items: { include: { productVariant: { select: { product: { select: { id: true, setNumber: true, name: true } } } } } } },
-  });
-  return rows.map((s) => ({
+export const SALE_WITH_ITEMS = {
+  items: {
+    include: {
+      inventoryAccount: true,
+      productVariant: { include: { product: true } },
+    },
+  },
+} satisfies Prisma.SaleInclude;
+type SaleRow = Prisma.SaleGetPayload<{ include: typeof SALE_WITH_ITEMS }>;
+
+/** One stored sale with its refund and purchase cost. */
+export function toPerfSale(s: SaleRow, lots: Map<string, CostLot[]>): PerfSale {
+  return {
     channel: s.marketplaceId ?? "OFFLINE",
     date: s.saleDate,
     gross: Number(s.grossRevenue),
     shippingCharged: Number(s.shippingRevenue),
     shippingCost: Number(s.shippingCost),
     discount: Number(s.discount),
+    refunded: Number(/(?:^| · )refunded €(\d+(?:\.\d+)?)/.exec(s.notes ?? "")?.[1] ?? 0),
     fees: s.marketplaceFees === null ? null : Number(s.marketplaceFees),
     net: s.netRevenue === null ? null : Number(s.netRevenue),
     complete: !s.notes?.includes("not in catalogue: "),
-    items: s.items.map((i) => ({
-      productId: i.productVariant.product.id,
-      setNumber: i.productVariant.product.setNumber,
-      name: i.productVariant.product.name,
-      quantity: i.quantity,
-      revenue: Number(i.lineRevenue),
-      unitCost: i.unitCostAtSale === null ? null : Number(i.unitCostAtSale),
-    })),
-  }));
+    items: s.items.map((i) => {
+      const known = i.unitCostAtSale === null ? null : Number(i.unitCostAtSale);
+      const mine = lots.get(i.productVariantId) ?? [];
+      // Catawiki sales got their cost when they were matched. One without a cost is usually a used set,
+      // which must not get the price of a new one. The other channels never store a cost.
+      const { unitCost, marginShare } = known === null && s.marketplaceId === "CATAWIKI" ? { unitCost: null, marginShare: 0 } : costOf(mine, s.saleDate, known);
+      return {
+        productId: i.productVariant.product.id,
+        setNumber: i.productVariant.product.setNumber,
+        name: i.productVariant.product.name,
+        quantity: i.quantity,
+        revenue: Number(i.lineRevenue),
+        unitCost,
+        marginShare,
+        personal: i.inventoryAccount.type === "PERSONAL",
+      };
+    }),
+  };
+}
+
+/** Refunded completely, or never paid: no money came in. */
+export const noMoney = (s: PerfSale, notes: string | null) =>
+  ((s.refunded ?? 0) > 0 && s.gross - s.shippingCharged - s.refunded! < 0.01) || / · (VOIDED|EXPIRED)(?: · |$)/.test(notes ?? "");
+
+export async function loadSales(opts: { from?: Date | null; to?: Date; channel?: string | null } = {}): Promise<PerfSale[]> {
+  const channel = opts.channel
+    ? { marketplaceId: opts.channel === "OFFLINE" ? null : (opts.channel as MarketplaceType) }
+    : {};
+  const [rows, lots] = await Promise.all([
+    prisma.sale.findMany({
+      where: { status: "COMPLETED", duplicateOf: null, ...channel, saleDate: { ...(opts.from ? { gte: opts.from } : {}), ...(opts.to ? { lt: opts.to } : {}) } },
+      include: SALE_WITH_ITEMS,
+    }),
+    loadCostLots(),
+  ]);
+  return rows.flatMap((row) => {
+    const sale = toPerfSale(row, lots);
+    return noMoney(sale, row.notes) ? [] : [sale];
+  });
 }
 
 export interface StockLevel {
@@ -189,18 +275,18 @@ export interface StockLevel {
   value: number;
 }
 
-/** Units on hand and their purchase value per product. */
+/** Units on hand per product, and what was paid for them (units without a known cost add nothing). */
 export async function loadStock(): Promise<Map<string, StockLevel>> {
   const rows = await prisma.inventoryBalance.findMany({
     where: { quantity: { gt: 0 } },
-    select: { quantity: true, averageCost: true, productVariant: { select: { product: { select: { id: true, setNumber: true, name: true } } } } },
+    select: { quantity: true, knownCostTotal: true, productVariant: { select: { product: { select: { id: true, setNumber: true, name: true } } } } },
   });
   const out = new Map<string, StockLevel>();
   for (const r of rows) {
     const p = r.productVariant.product;
     const s = out.get(p.id) ?? { setNumber: p.setNumber, name: p.name, quantity: 0, value: 0 };
     s.quantity += r.quantity;
-    s.value += r.quantity * Number(r.averageCost ?? 0);
+    s.value += Number(r.knownCostTotal);
     out.set(p.id, s);
   }
   return out;

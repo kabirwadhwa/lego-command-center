@@ -14,6 +14,7 @@ import { ActorType, Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { sendPush } from "@/services/notifications/pushService";
 import { StockResult, updateChannelStock } from "@/services/marketplace/channelStock";
+import { averageCost, isBoxPrice } from "@/services/performance/lotCosts";
 import { CatawikiRow, isSold, matchSets, parseManualSets } from "./ordersFile";
 
 const DAY = 24 * 3600 * 1000;
@@ -158,15 +159,6 @@ export interface RebuildResult {
   linkedToSheet: number;
 }
 
-/** Average cost of the lots bought before the sale (any lot when none was dated before it). */
-export function averageCost(lots: { date: Date; quantity: number; unitCost: number }[], soldAt: Date): number | null {
-  const priced = lots.filter((l) => l.unitCost > 0 && l.quantity > 0);
-  const before = priced.filter((l) => l.date <= soldAt);
-  const use = before.length ? before : priced;
-  const qty = use.reduce((a, l) => a + l.quantity, 0);
-  return qty > 0 ? use.reduce((a, l) => a + l.quantity * l.unitCost, 0) / qty : null;
-}
-
 interface SheetSale {
   id: string;
   notes: string;
@@ -239,6 +231,7 @@ export async function rebuildCatawikiSales(): Promise<RebuildResult> {
       for (const l of await tx.purchaseItem.findMany({
         select: { productVariantId: true, quantity: true, unitCost: true, purchase: { select: { purchaseDate: true } } },
       })) {
+        if (isBoxPrice({ quantity: l.quantity, unitCost: Number(l.unitCost) })) continue;
         if (!lots.has(l.productVariantId)) lots.set(l.productVariantId, []);
         lots.get(l.productVariantId)!.push({ date: l.purchase.purchaseDate, quantity: l.quantity, unitCost: Number(l.unitCost) });
       }

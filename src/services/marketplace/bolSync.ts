@@ -17,8 +17,10 @@ import { BolApiError, BolClient, BolOrder, bolEnvConfigured, keptQty, orderTotal
 const SYNC_ID = "bol";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-/** bol advises checking for orders every 5 to 15 minutes. */
-const INTERVAL_MS = 5 * MINUTE;
+/** The owner wants a weekly check; the bol page can read at any moment. */
+const INTERVAL_MS = 7 * DAY;
+/** After a failed read. */
+const RETRY_MS = 60 * MINUTE;
 const HISTORY_DAYS = 89; // bol keeps three months
 const FRESH_MS = DAY; // older news (first import, long outage) is stored without a push
 const SHIPMENT_CHECK_MS = 60 * MINUTE;
@@ -313,13 +315,15 @@ export async function recordBolSyncFailure(err: unknown): Promise<string> {
   return msg;
 }
 
-let lastTick = 0;
+let lastTry = 0;
 
-/** Called every minute by the server. Silent while bol is not configured. */
+/** Called every minute by the server; reads bol when a week has passed. Silent while bol is not configured. */
 export async function bolTick(): Promise<void> {
-  if (!bolEnvConfigured() || Date.now() - lastTick < INTERVAL_MS - 5_000) return;
-  lastTick = Date.now();
+  if (!bolEnvConfigured() || Date.now() - lastTry < RETRY_MS) return;
   try {
+    const state = await prisma.integrationSync.findUnique({ where: { id: SYNC_ID }, select: { lastSyncAt: true } });
+    if (state?.lastSyncAt && Date.now() - state.lastSyncAt.getTime() < INTERVAL_MS) return;
+    lastTry = Date.now();
     await runBolSync();
   } catch (err) {
     console.error("[bol-sync]", await recordBolSyncFailure(err));

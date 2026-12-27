@@ -1,4 +1,4 @@
-import { finalTransportEvent, newOrderMessage, orderWindows, runBolSync, recordBolSyncFailure } from "@/services/marketplace/bolSync";
+import { bolTick, finalTransportEvent, newOrderMessage, orderWindows, runBolSync, recordBolSyncFailure } from "@/services/marketplace/bolSync";
 import { BolApiError, BolClient, BolOrder, orderTotals } from "@/services/marketplace/bolClient";
 import { isPushEndpoint, sendPush } from "@/services/notifications/pushService";
 import webpush from "web-push";
@@ -177,6 +177,24 @@ describe("runBolSync (mocked bol API)", () => {
     await runBolSync(client());
     expect((await prisma.sale.findFirstOrThrow({ where: { externalOrderId: "BOLT-1" } })).status).toBe("CANCELLED");
     expect(await stock()).toBe(8);
+  });
+
+  it("the schedule reads once a week", async () => {
+    const keys = { id: process.env.BOL_CLIENT_ID, secret: process.env.BOL_CLIENT_SECRET };
+    Object.assign(process.env, { BOL_CLIENT_ID: "cid", BOL_CLIENT_SECRET: "csecret" });
+    const last = async () => (await prisma.integrationSync.findUniqueOrThrow({ where: { id: "bol" } })).lastSyncAt!.getTime();
+    const setLast = (days: number) => prisma.integrationSync.update({ where: { id: "bol" }, data: { lastSyncAt: new Date(Date.now() - days * 24 * HOUR) } });
+    orders = [];
+    await setLast(6);
+    await bolTick();
+    expect(Date.now() - (await last())).toBeGreaterThan(5 * 24 * HOUR);
+    await setLast(8);
+    await bolTick();
+    expect(Date.now() - (await last())).toBeLessThan(HOUR);
+    for (const [k, v] of [["BOL_CLIENT_ID", keys.id], ["BOL_CLIENT_SECRET", keys.secret]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   });
 
   it("announces a delivery once", async () => {

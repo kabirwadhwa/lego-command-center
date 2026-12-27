@@ -37,7 +37,7 @@ export default async function BolPage() {
             {!bolEnvConfigured()
               ? "Not connected: BOL_CLIENT_ID and BOL_CLIENT_SECRET are missing in Railway."
               : state?.lastSyncAt
-                ? `Orders are read every 5 minutes. Last read ${time.format(state.lastSyncAt)}.`
+                ? `Orders are read once a week, or when you click the button. Last read ${time.format(state.lastSyncAt)}.`
                 : "Connected. The first read takes a few minutes."}
           </p>
         </div>

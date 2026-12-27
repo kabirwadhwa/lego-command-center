@@ -86,7 +86,7 @@ export interface ShopifyStockChange {
 }
 
 /** Applies Shopify stock changes. Call inside a transaction that holds lockStockSources. */
-export async function applyShopifyStockChanges(tx: Tx, changes: ShopifyStockChange[]): Promise<{ applied: number; problems: StockProblem[] }> {
+export async function applyShopifyStockChanges(tx: Tx, changes: ShopifyStockChange[], reason?: string): Promise<{ applied: number; problems: StockProblem[] }> {
   // One set can be listed several times on Shopify (conditions, old listings): count them together.
   const byVariant = new Map<string, number>();
   for (const c of changes) byVariant.set(c.productVariantId, (byVariant.get(c.productVariantId) ?? 0) + c.to - c.from);
@@ -146,7 +146,7 @@ export async function applyShopifyStockChanges(tx: Tx, changes: ShopifyStockChan
         actorType: ActorType.MARKETPLACE,
         actorId: "SHOPIFY",
         actorName: "Shopify",
-        notes: `Shopify stock ${shopQty - delta} → ${shopQty}: ${balance.quantity} → ${quantity}`,
+        notes: `${reason ?? `Shopify stock ${shopQty - delta} → ${shopQty}`}: ${balance.quantity} → ${quantity}`,
       },
     });
     const units = pending + change;
@@ -162,6 +162,45 @@ export async function applyShopifyStockChanges(tx: Tx, changes: ShopifyStockChan
   }
   await settlePlacements(tx, moved.map(([id]) => id));
   return { applied, problems };
+}
+
+/** Row the release migration adds: Shopify sales from its date on were never taken off our stock. */
+export const CATCH_UP_ID = "shopify-catch-up";
+
+/**
+ * Once, at the first read after the release: takes off the Shopify sales the sheet never recorded.
+ * `before` is when that read started: later orders arrive as normal stock changes.
+ */
+export async function catchUpShopifySales(before: Date): Promise<StockProblem[]> {
+  return prisma.$transaction(
+    async (tx) => {
+      await lockStockSources(tx);
+      const marker = await tx.integrationSync.findUnique({ where: { id: CATCH_UP_ID } });
+      if (!marker?.lastSyncAt) return [];
+      const sold = await tx.saleItem.groupBy({
+        by: ["productVariantId"],
+        where: {
+          sale: {
+            marketplaceId: MarketplaceType.SHOPIFY,
+            externalOrderId: { startsWith: "gid://" },
+            status: "COMPLETED",
+            duplicateOf: null,
+            saleDate: { gte: marker.lastSyncAt, lt: before },
+            NOT: { notes: { contains: " · REFUNDED · " } },
+          },
+        },
+        _sum: { quantity: true },
+      });
+      const { problems } = await applyShopifyStockChanges(
+        tx,
+        sold.map((s) => ({ productVariantId: s.productVariantId, from: s._sum.quantity ?? 0, to: 0 })),
+        `Shopify sales since ${day.format(marker.lastSyncAt)} that the Google Sheet does not have`
+      );
+      await tx.integrationSync.delete({ where: { id: CATCH_UP_ID } });
+      return problems;
+    },
+    { timeout: 120_000, maxWait: 60_000 }
+  );
 }
 
 /** Units with a known cost leave in proportion; units added without a purchase have no known cost. */

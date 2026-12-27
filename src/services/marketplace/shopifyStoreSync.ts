@@ -21,7 +21,9 @@ import { withShopifyLock } from "./shopifyLock";
 import {
   ShopifyStockChange,
   StockProblem,
+  CATCH_UP_ID,
   applyShopifyStockChanges,
+  catchUpShopifySales,
   checkStockDiscrepancies,
   lockStockSources,
   markLiveChange,
@@ -435,6 +437,7 @@ async function fullSync(opts: { fullOrderHistory?: boolean }): Promise<ShopifySy
   const adapter = await getShopifyAdapter();
   const matcher = await buildMatcher();
   const state = await prisma.integrationSync.findUnique({ where: { id: SYNC_ID } });
+  const catchUp = await prisma.integrationSync.findUnique({ where: { id: CATCH_UP_ID } });
 
   /* ---- 1. Products and stock ---- */
   const nodes = await paginate<any>(adapter, VARIANTS_QUERY, "productVariants", {}, 100);
@@ -444,12 +447,13 @@ async function fullSync(opts: { fullOrderHistory?: boolean }): Promise<ShopifySy
   // First run (or on request): full history. Afterwards: re-read the last 14
   // days so refunds/cancellations on recent orders are picked up.
   const since =
-    !opts.fullOrderHistory && state?.lastOrderSyncAt
+    !opts.fullOrderHistory && !catchUp && state?.lastOrderSyncAt
       ? new Date(state.lastOrderSyncAt.getTime() - 14 * 24 * 3600 * 1000)
       : null;
   const q = since ? `created_at:>=${since.toISOString()}` : null;
   const orders = await paginate<any>(adapter, ORDERS_QUERY, "orders", { q }, 60);
   const sales = await applyOrders(orders, matcher, { notify: !!since });
+  if (catchUp) products.problems.push(...(await catchUpShopifySales(now)));
 
   const summary: ShopifySyncSummary = {
     startedAt: new Date(started).toISOString(),
@@ -476,7 +480,7 @@ async function fullSync(opts: { fullOrderHistory?: boolean }): Promise<ShopifySy
     create: { id: MarketplaceType.SHOPIFY, name: "Shopify", status: "CONNECTED", mode: "REAL", lastSyncedAt: now },
     update: { status: "CONNECTED", mode: "REAL", lastSyncedAt: now },
   });
-  if (products.stockMoved || sales.salesCreated) await markLiveChange();
+  if (products.stockMoved || sales.salesCreated || catchUp) await markLiveChange();
   await checkStockDiscrepancies(products.problems);
 
   return summary;

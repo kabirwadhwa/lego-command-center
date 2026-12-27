@@ -116,7 +116,7 @@ describe("Shopify live, end to end with a fake store", () => {
     await prisma.marketplaceListing.deleteMany({ where: { externalListingId: { startsWith: "gid://" } } });
     await prisma.shopifyStoreVariant.deleteMany({});
     await prisma.shopifyStockPending.deleteMany({});
-    await prisma.integrationSync.deleteMany({ where: { id: { in: ["shopify", "live"] } } });
+    await prisma.integrationSync.deleteMany({ where: { id: { in: ["shopify", "live", "shopify-catch-up"] } } });
     await prisma.purchaseItem.deleteMany({ where: { purchase: { source: "SHEET" } } });
     await prisma.purchase.deleteMany({ where: { source: "SHEET" } });
     if (v) {
@@ -326,6 +326,28 @@ describe("Shopify live, end to end with a fake store", () => {
     expect(store.qty).toBe(3);
     await stockChanged();
     expect(await ours()).toBe(3);
+  });
+
+  it("at the release, sales the sheet never had come off once; refunded and newer ones do not", async () => {
+    const at = (iso: string, id: number, over: any = {}) => ({ ...order(), id: `gid://shopify/Order/${id}`, name: `#BW${id}`, createdAt: iso, ...over });
+    store.orders = [
+      at("2026-12-05T10:00:00Z", 9201),
+      at("2026-12-06T10:00:00Z", 9202),
+      at("2026-12-07T10:00:00Z", 9203, { displayFinancialStatus: "REFUNDED" }),
+      at("2026-12-08T10:00:00Z", 9204, { cancelledAt: "2026-12-08T11:00:00Z" }),
+      at("2026-11-20T10:00:00Z", 9205),
+      at(new Date(Date.now() + 60_000).toISOString(), 9206),
+    ];
+    await prisma.shopifyStoreVariant.updateMany({ data: { quantity: null } });
+    await prisma.integrationSync.create({ data: { id: "shopify-catch-up", lastSyncAt: new Date("2026-11-30T04:07:10Z") } });
+    await runShopifyStoreSync();
+    await runShopifyStoreSync();
+    expect(await ours()).toBe(9);
+    expect(await pending()).toBe(-2);
+    await sheet(11);
+    expect(await ours()).toBe(9);
+    await sheet(9);
+    expect(await ours()).toBe(9);
   });
 
   it("deleting a product on Shopify leaves our stock alone", async () => {

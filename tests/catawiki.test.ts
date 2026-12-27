@@ -1,6 +1,6 @@
 import { exportTime, parseManualSets, parseOrdersFile, readTitle, FileCell } from "@/services/catawiki/ordersFile";
 import { averageCost, changesMessage, compareUpload, importCatawikiOrders, pairSheetSales, rebuildCatawikiSales, setCatawikiSets } from "@/services/catawiki/catawikiSales";
-import { APPROVAL_UNITS, outgoingUnits, shortCatawikiSets, updateCatawikiStock, waitingCatawikiStock } from "@/services/catawiki/catawikiStock";
+import { APPROVAL_UNITS, outgoingUnits, shortChannelSets, updateChannelStock, waitingChannelStock } from "@/services/marketplace/channelStock";
 import { loadSales, saleFigures, summarise, PerfSale } from "@/services/performance/salesPerformance";
 import { isPushEndpoint } from "@/services/notifications/pushService";
 import prisma, { pool } from "@/lib/prisma";
@@ -271,7 +271,7 @@ describe("import into the database", () => {
       expect(await left()).toBe(9);
       await prisma.saleItem.updateMany({ where: { sale: { externalOrderId: "SHEET:CWTEST-same" } }, data: { unitCostAtSale: 33 } });
       await rebuildCatawikiSales();
-      expect((await updateCatawikiStock()).moved).toBe(0); // a lot added later lowers the sheet itself
+      expect((await updateChannelStock()).moved).toBe(0); // a lot added later lowers the sheet itself
     });
 
     it("a large list waits for a person", async () => {
@@ -280,14 +280,14 @@ describe("import into the database", () => {
       await setStock(APPROVAL_UNITS + 1);
       expect((await upload(file(...many))).stock).toEqual({ moved: 0, waiting: APPROVAL_UNITS + 1, short: 0 });
       expect(await left()).toBe(APPROVAL_UNITS + 1);
-      expect(outgoingUnits(await waitingCatawikiStock())).toBe(APPROVAL_UNITS + 1);
-      await updateCatawikiStock({ approvedBy: "T" });
+      expect(outgoingUnits(await waitingChannelStock())).toBe(APPROVAL_UNITS + 1);
+      await updateChannelStock({ approvedBy: "T" });
       expect(await left()).toBe(0);
-      expect(await waitingCatawikiStock()).toEqual([]);
+      expect(await waitingChannelStock()).toEqual([]);
       const r = await upload(file({ no: "700", day }));
       expect(r.stock).toEqual({ moved: 0, waiting: 0, short: 1 });
-      expect(await shortCatawikiSets()).toEqual([{ setNumber: "997701", name: "Test 997701", units: 1 }]);
-      expect(await prisma.alert.count({ where: { productVariantId: variant, message: { contains: "Catawiki sold 1" } } })).toBe(1);
+      expect(await shortChannelSets()).toEqual([{ setNumber: "997701", name: "Test 997701", units: 1 }]);
+      expect(await prisma.alert.count({ where: { productVariantId: variant, message: { contains: "1 sold on Catawiki or bol" } } })).toBe(1);
       await prisma.alert.deleteMany({ where: { productVariantId: variant } });
     });
 

@@ -12,7 +12,7 @@ import {
 } from "./parse";
 import { settlePlacements } from "@/services/locationService";
 import { rebuildCatawikiSales } from "@/services/catawiki/catawikiSales";
-import { updateCatawikiStock } from "@/services/catawiki/catawikiStock";
+import { updateChannelStock } from "@/services/marketplace/channelStock";
 import {
   StockProblem,
   canonicalAccount,
@@ -22,7 +22,7 @@ import {
   markLiveChange,
   scaleCost,
 } from "@/services/marketplace/shopifyStock";
-import { linkShopifySalesToSheet } from "@/services/marketplace/shopifyStoreSync";
+import { linkSalesToSheet } from "@/services/marketplace/shopifyStoreSync";
 
 export interface SyncSummary {
   source: string;
@@ -495,11 +495,13 @@ export async function runSheetSync(input: {
   );
 
   // Lots and sheet sales were just rebuilt: link the Catawiki sales to them again.
-  await rebuildCatawikiSales()
-    .then(() => updateCatawikiStock())
-    .catch((err) => console.error("[catawiki] relink after sheet sync failed:", err));
+  await rebuildCatawikiSales().catch((err) => console.error("[catawiki] relink after sheet sync failed:", err));
 
-  await linkShopifySalesToSheet().catch((err) => console.error("[shopify] relink after sheet sync failed:", err));
+  for (const channel of ["SHOPIFY", "BOL"] as const) {
+    await linkSalesToSheet(channel).catch((err) => console.error(`[${channel}] relink after sheet sync failed:`, err));
+  }
+
+  await updateChannelStock().catch((err) => console.error("[channel stock] after sheet sync failed:", err));
 
   summary.durationMs = Date.now() - started;
   await prisma.sheetSync.upsert({

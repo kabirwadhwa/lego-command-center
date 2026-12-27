@@ -6,14 +6,14 @@
  *
  * Files from several Catawiki accounts can be uploaded one after the other.
  * Sales the sheet also has are linked, so they count once. What a sale does to our
- * stock is decided in catawikiStock.ts.
+ * stock is decided in channelStock.ts.
  */
 
 import { randomUUID } from "crypto";
 import { ActorType, Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { sendPush } from "@/services/notifications/pushService";
-import { StockResult, updateCatawikiStock } from "./catawikiStock";
+import { StockResult, updateChannelStock } from "@/services/marketplace/channelStock";
 import { CatawikiRow, isSold, matchSets, parseManualSets } from "./ordersFile";
 
 const DAY = 24 * 3600 * 1000;
@@ -138,7 +138,7 @@ export async function importCatawikiOrders(input: {
   );
 
   const rebuild = await rebuildCatawikiSales();
-  const stock = await updateCatawikiStock();
+  const stock = await updateChannelStock();
   const message = changesMessage(changes);
   const pushed = message ? await sendPush({ ...message, tag: "catawiki-upload" }) : 0;
   return { changes, pushed, rebuild, stock };
@@ -368,7 +368,7 @@ export async function setCatawikiSets(objectNumber: string, input: string): Prom
   if (missing.length === 0) {
     await prisma.catawikiObject.update({ where: { objectNumber }, data: { manualSets: sets.length ? sets.join(", ") : null } });
     await rebuildCatawikiSales();
-    await updateCatawikiStock();
+    await updateChannelStock();
   }
   return { missing };
 }

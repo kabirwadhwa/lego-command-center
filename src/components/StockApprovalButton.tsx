@@ -2,9 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { approveCatawikiStockAction } from "@/app/actions/catawikiActions";
+import { approveChannelStockAction } from "@/app/actions/catawikiActions";
 
-export default function CatawikiStockApproval({ units }: { units: number }) {
+export default function StockApprovalButton({ units }: { units: number }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -16,7 +16,7 @@ export default function CatawikiStockApproval({ units }: { units: number }) {
         disabled={pending}
         onClick={() =>
           start(async () => {
-            const r = await approveCatawikiStockAction(units);
+            const r = await approveChannelStockAction(units);
             if (r.success) router.refresh();
             else setError(r.error);
           })

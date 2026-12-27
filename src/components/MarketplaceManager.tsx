@@ -150,7 +150,7 @@ export default function MarketplaceManager({ initialMarketplaces }: MarketplaceM
       return ["Orders (Sync/Import)", "Inventory Sync", "Real pricing lookup", "Webhooks signature validation"];
     }
     if (id === MarketplaceType.BOL) {
-      return ["Orders (Sync/Import)", "Inventory Sync", "Real pricing lookup"];
+      return ["Orders (read every 5 minutes)", "Stock goes down with every order", "Parcel delivery updates", "Phone notifications"];
     }
     return ["Orders, fees and payouts from the Orders file", "Phone notification of what changed"];
   };
@@ -241,6 +241,14 @@ export default function MarketplaceManager({ initialMarketplaces }: MarketplaceM
                           className="w-full py-2 px-4 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-xs rounded-lg transition-colors shadow-md shadow-blue-500/10 text-center block"
                         >
                           Upload orders
+                        </Link>
+                      )}
+                      {m.id === MarketplaceType.BOL && (
+                        <Link
+                          href="/marketplaces/bol"
+                          className="w-full py-2 px-4 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-xs rounded-lg transition-colors shadow-md shadow-blue-500/10 text-center block"
+                        >
+                          Orders and stock
                         </Link>
                       )}
                       <button

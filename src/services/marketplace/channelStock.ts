@@ -1,15 +1,15 @@
 /**
- * What Catawiki sales do to our stock.
+ * What sales on Catawiki and bol do to our stock. (Shopify reports stock itself: see shopifyStock.ts.)
  *
- * A set leaves our company stock as soon as its auction is won, and comes back when the buyer
- * never pays or the sale is cancelled. Every object remembers what it did, so uploading a file
- * twice changes nothing. Units the Google Sheet already took off through a lot are left alone,
- * and used sets never lower the stock of sealed ones.
+ * A set leaves our company stock as soon as it is sold, and comes back when the sale is cancelled
+ * or a Catawiki buyer never pays. Every sale remembers what it did, so reading it twice changes
+ * nothing. Units the Google Sheet already took off through a lot are left alone, and used sets
+ * never lower the stock of sealed ones.
  *
  * A large change, such as the first upload, waits until a person approves the list.
  */
 
-import { MarketplaceType, Prisma } from "@prisma/client";
+import { AlertSeverity, AlertType, MarketplaceType, Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { settlePlacements } from "@/services/locationService";
 import {
@@ -22,7 +22,7 @@ import {
   markLiveChange,
   moveCompanyStock,
 } from "@/services/marketplace/shopifyStock";
-import { isSold, matchSets } from "./ordersFile";
+import { isSold, matchSets } from "@/services/catawiki/ordersFile";
 
 type Tx = Prisma.TransactionClient;
 
@@ -37,7 +37,7 @@ const SETTLE_MS = 10 * 60_000;
 
 type Units = Record<string, number>;
 
-/** Stored on CatawikiObject.stock. All units are per product variant. */
+/** Stored on CatawikiObject.stock and, for bol, on Sale.stock. All units are per product variant. */
 interface Effect {
   sets: string; // what was sold, to notice when a person corrects the set
   want: Units; // units to take off, without those the sheet already took
@@ -73,46 +73,81 @@ const add = (u: Units, id: string, n: number) => {
 };
 const total = (u: Units) => Object.values(u).reduce((a, n) => a + n, 0);
 
+type Channel = "CATAWIKI" | "BOL";
+
+interface Sold {
+  channel: Channel;
+  key: string;
+  rowId: string;
+  date: Date;
+  lines: { id: string; units: number }[];
+  sets: string;
+  old: Effect | null;
+}
+
+const sale = (channel: Channel, key: string, rowId: string, date: Date, lines: Sold["lines"], old: Prisma.JsonValue): Sold => ({
+  channel,
+  key,
+  rowId,
+  date,
+  lines,
+  sets: lines.map((l) => `${l.id}:${l.units}`).join(","),
+  old: old as unknown as Effect | null,
+});
+
 async function plan(tx: Tx) {
-  const [objects, products, sheetSales, company] = await Promise.all([
+  const [objects, bolSales, products, sheetSales, company] = await Promise.all([
     tx.catawikiObject.findMany({ orderBy: [{ auctionEnd: "asc" }, { objectNumber: "asc" }] }),
+    tx.sale.findMany({
+      where: { marketplaceId: MarketplaceType.BOL, NOT: { externalOrderId: { startsWith: "SHEET:" } } },
+      select: { id: true, externalOrderId: true, saleDate: true, status: true, stock: true, items: { select: { productVariantId: true, quantity: true } } },
+      orderBy: { saleDate: "asc" },
+    }),
     tx.product.findMany({ select: { setNumber: true, name: true, variants: { select: { id: true, condition: true } } } }),
     tx.sale.findMany({
-      where: { externalOrderId: { startsWith: "SHEET:" }, duplicateOf: { startsWith: "CW:" } },
-      select: { duplicateOf: true, items: { select: { productVariantId: true, quantity: true, unitCostAtSale: true } } },
+      where: { externalOrderId: { startsWith: "SHEET:" }, OR: [{ duplicateOf: { startsWith: "CW:" } }, { marketplaceId: MarketplaceType.BOL }] },
+      select: { duplicateOf: true, notes: true, items: { select: { productVariantId: true, quantity: true, unitCostAtSale: true } } },
     }),
     canonicalAccount(tx, "COMPANY", "Vervliet Enterprises"),
   ]);
   const bySet = new Map(products.filter((p) => p.variants.length).map((p) => [p.setNumber.replace(/-1$/, ""), p]));
   const info = new Map(products.flatMap((p) => p.variants.map((v) => [v.id, p] as const)));
-  const inSheet = new Map(sheetSales.map((s) => [s.duplicateOf!.slice(3), s.items]));
+  const inSheet = new Map(sheetSales.flatMap((s) => (s.duplicateOf ? [s.duplicateOf] : (s.notes ?? "").split(/[\s·,;|#]+/).map((ref) => `BOL:${ref}`)).map((k) => [k, s.items] as const)));
 
   const stock = new Map<string, number>();
   for (const b of await tx.inventoryBalance.findMany({ where: { inventoryAccountId: company.id } })) stock.set(b.productVariantId, b.quantity);
   const before = new Map(stock);
-  const move = (id: string, n: number) => stock.set(id, (stock.get(id) ?? 0) + n);
+  const moves: Record<Channel, Units> = { CATAWIKI: {}, BOL: {} };
+  const move = (channel: Channel, id: string, n: number) => {
+    stock.set(id, (stock.get(id) ?? 0) + n);
+    add(moves[channel], id, n);
+  };
 
-  const read = objects.map((o) => {
+  const read: Sold[] = objects.map((o) => {
     const { title, units, found } = matchSets(o, bySet);
     const lines = found.flatMap((p) => {
       const used = title.condition === "USED";
       const v = used
         ? p.variants.find((x) => x.condition.startsWith("USED"))
         : (p.variants.find((x) => x.condition === "NEW_SEALED") ?? p.variants.find((x) => !x.condition.startsWith("USED")));
-      return v ? [{ id: v.id, all: p.variants.map((x) => x.id) }] : [];
+      return v ? [{ id: v.id, units }] : [];
     });
-    const sets = gone(o) ? lines.map((l) => `${l.id}:${units}`).join(",") : "";
-    return { o, lines, units, sets, old: o.stock as unknown as Effect | null };
+    return sale("CATAWIKI", `CW:${o.objectNumber}`, o.objectNumber, o.auctionEnd, gone(o) ? lines : [], o.stock);
   });
+  for (const s of bolSales) {
+    const units: Units = {};
+    if (s.status !== "CANCELLED") for (const i of s.items) add(units, i.productVariantId, i.quantity);
+    read.push(sale("BOL", `BOL:${s.externalOrderId}`, s.id, s.saleDate, Object.entries(units).sort().map(([id, n]) => ({ id, units: n })), s.stock));
+  }
 
-  const updates = new Map<string, Effect | null>();
-  const current = (r: (typeof read)[number]) => (updates.has(r.o.objectNumber) ? updates.get(r.o.objectNumber)! : r.old);
+  const updates = new Map<Sold, Effect | null>();
+  const current = (r: Sold) => (updates.has(r) ? updates.get(r)! : r.old);
 
   // 1. Sales that fell through, or whose set was corrected: put back what they took.
   for (const r of read) {
     if (!r.old || r.old.sets === r.sets) continue;
-    for (const [id, n] of Object.entries(r.old.took)) if (info.has(id)) move(id, n);
-    updates.set(r.o.objectNumber, null);
+    for (const [id, n] of Object.entries(r.old.took)) if (info.has(id)) move(r.channel, id, n);
+    updates.set(r, null);
   }
 
   // 2. New sales.
@@ -123,23 +158,23 @@ async function plan(tx: Tx) {
     const e: Effect = { sets: r.sets, want: {}, took: {}, shop: {} };
     for (const l of r.lines) {
       // Only a sheet sale with a known lot, and so a cost, lowered the sheet's own number.
-      const bySheet = (inSheet.get(r.o.objectNumber) ?? [])
-        .filter((i) => l.all.includes(i.productVariantId) && i.unitCostAtSale !== null)
+      const bySheet = (inSheet.get(r.key) ?? [])
+        .filter((i) => info.get(l.id)?.variants.some((v) => v.id === i.productVariantId) && i.unitCostAtSale !== null)
         .reduce((a, i) => a + i.quantity, 0);
-      const want = Math.max(0, r.units - bySheet);
+      const want = Math.max(0, l.units - bySheet);
       const took = Math.min(want, Math.max(0, stock.get(l.id) ?? 0));
       add(e.want, l.id, want);
       add(e.took, l.id, took);
       add(sold, l.id, want);
       add(shorts, l.id, want - took);
-      move(l.id, -took);
+      move(r.channel, l.id, -took);
     }
-    updates.set(r.o.objectNumber, e);
+    updates.set(r, e);
   }
 
-  // 3. Somebody may lower Shopify by hand for a set that sold on Catawiki. That already lowered
+  // 3. Somebody may lower Shopify by hand for a set that sold on Catawiki or bol. That already lowered
   //    our stock, so the same unit must not count twice, whichever of the two came first.
-  const recent = read.filter((r) => r.o.auctionEnd.getTime() >= LIVE_SINCE.getTime() - RECENT_MS && total(current(r)?.took ?? {}) > 0);
+  const recent = read.filter((r) => r.date.getTime() >= LIVE_SINCE.getTime() - RECENT_MS && total(current(r)?.took ?? {}) > 0);
   const ids = [...new Set(recent.flatMap((r) => Object.keys(current(r)!.took)))];
   if (ids.length) {
     const byHand = new Map<string, number>();
@@ -169,8 +204,8 @@ async function plan(tx: Tx) {
         e.took[id] = took - n;
         add(e.shop, id, n);
         count(id, -n);
-        move(id, n);
-        updates.set(r.o.objectNumber, e);
+        move(r.channel, id, n);
+        updates.set(r, e);
       }
     }
   }
@@ -184,39 +219,45 @@ async function plan(tx: Tx) {
     lines.push({ productVariantId: id, setNumber: p?.setNumber ?? "?", name: p?.name ?? "Unknown set", sold: sold[id] ?? 0, stock: before.get(id) ?? 0, change, short });
   }
   lines.sort((a, b) => a.change - b.change || b.short - a.short || a.setNumber.localeCompare(b.setNumber));
-  return { company, updates, lines };
+  return { company, updates, lines, moves };
 }
 
 export const outgoingUnits = (lines: PlanLine[]) => lines.reduce((a, l) => a + Math.max(0, -l.change), 0);
 
 /** The list a person has to approve; empty when nothing waits. */
-export async function waitingCatawikiStock(): Promise<PlanLine[]> {
+export async function waitingChannelStock(): Promise<PlanLine[]> {
   const { lines } = await prisma.$transaction((tx) => plan(tx), { timeout: 60_000, maxWait: 30_000 });
   return outgoingUnits(lines) > APPROVAL_UNITS ? lines : [];
 }
 
-export async function updateCatawikiStock(opts: { approvedBy?: string } = {}): Promise<StockResult> {
+export async function updateChannelStock(opts: { approvedBy?: string } = {}): Promise<StockResult> {
   const { result, problems } = await prisma.$transaction(
     async (tx) => {
       await lockStockSources(tx);
-      const { company, updates, lines } = await plan(tx);
+      const { company, updates, lines, moves } = await plan(tx);
       const short = lines.reduce((a, l) => a + l.short, 0);
       if (outgoingUnits(lines) > APPROVAL_UNITS && !opts.approvedBy) return { result: { moved: 0, waiting: outgoingUnits(lines), short }, problems: [] };
 
-      const moving = lines.filter((l) => l.change !== 0);
-      for (const l of moving) {
-        await lockedQuantity(tx, l.productVariantId, company.id);
+      const moving = (Object.keys(moves) as Channel[]).flatMap((channel) =>
+        Object.entries(moves[channel]).flatMap(([productVariantId, change]) => (change ? [{ channel, productVariantId, change }] : []))
+      );
+      // What comes back goes first, so no step can go below zero.
+      for (const { channel, productVariantId, change } of moving.sort((a, b) => b.change - a.change)) {
+        await lockedQuantity(tx, productVariantId, company.id);
+        const name = channel === "BOL" ? "bol" : "Catawiki";
         await moveCompanyStock(tx, {
-          productVariantId: l.productVariantId,
+          productVariantId,
           companyId: company.id,
-          change: l.change,
-          channel: MarketplaceType.CATAWIKI,
-          actorName: opts.approvedBy ?? "Catawiki",
-          reason: l.change < 0 ? "Catawiki sales" : "Catawiki sales that did not go through",
+          change,
+          channel,
+          actorName: opts.approvedBy ?? name,
+          reason: change < 0 ? `${name} sales` : `${name} sales that did not go through`,
         });
       }
-      for (const [objectNumber, e] of updates) {
-        await tx.catawikiObject.update({ where: { objectNumber }, data: { stock: e ? (e as unknown as Prisma.InputJsonValue) : Prisma.DbNull } });
+      for (const [r, e] of updates) {
+        const data = { stock: e ? (e as unknown as Prisma.InputJsonValue) : Prisma.DbNull };
+        if (r.channel === "BOL") await tx.sale.update({ where: { id: r.rowId }, data });
+        else await tx.catawikiObject.update({ where: { objectNumber: r.rowId }, data });
       }
       await settlePlacements(tx, moving.map((l) => l.productVariantId));
       // An approved list already showed what could not come off.
@@ -224,11 +265,12 @@ export async function updateCatawikiStock(opts: { approvedBy?: string } = {}): P
         ? []
         : lines
             .filter((l) => l.short > 0)
-            .map((l) => ({ productVariantId: l.productVariantId, text: `Catawiki sold ${l.sold}, but the tool only had ${l.stock}. Please count this set.` }));
+            .map((l) => ({ productVariantId: l.productVariantId, text: `${l.sold} sold on Catawiki or bol, but the tool only had ${l.stock}. Please count this set.` }));
       return { result: { moved: moving.reduce((a, l) => a + Math.abs(l.change), 0), waiting: 0, short }, problems };
     },
     { timeout: 180_000, maxWait: 60_000 }
   );
+  await tellWaiting(result.waiting);
   if (result.moved || problems.length) {
     await markLiveChange();
     await checkStockDiscrepancies(problems).catch((err) => console.error("[stock check]", err));
@@ -236,10 +278,29 @@ export async function updateCatawikiStock(opts: { approvedBy?: string } = {}): P
   return result;
 }
 
-/** Sold on Catawiki while the tool had none left: these sets need a count. */
-export async function shortCatawikiSets(): Promise<{ setNumber: string; name: string; units: number }[]> {
+const WAITING_ALERT = "Stock approval: ";
+
+/** One open alert while a list waits for a person. */
+async function tellWaiting(units: number) {
+  const open = await prisma.alert.findFirst({ where: { type: AlertType.RECONCILIATION_DISCREPANCY, resolved: false, message: { startsWith: WAITING_ALERT } } });
+  if (!units) {
+    if (open) await prisma.alert.update({ where: { id: open.id }, data: { resolved: true, resolvedAt: new Date() } });
+    return;
+  }
+  const message = `${WAITING_ALERT}${units} units sold on Catawiki or bol are still in your stock. Check the list under Marketplaces, Catawiki or bol, and approve it.`;
+  if (!open) await prisma.alert.create({ data: { type: AlertType.RECONCILIATION_DISCREPANCY, severity: AlertSeverity.WARNING, message } });
+  else if (open.message !== message) await prisma.alert.update({ where: { id: open.id }, data: { message } });
+}
+
+/** Sold on Catawiki or bol while the tool had none left: these sets need a count. */
+export async function shortChannelSets(): Promise<{ setNumber: string; name: string; units: number }[]> {
   const units: Units = {};
-  for (const o of await prisma.catawikiObject.findMany({ where: { NOT: { stock: { equals: Prisma.DbNull } } }, select: { stock: true } })) {
+  const where = { NOT: { stock: { equals: Prisma.DbNull } } };
+  const rows = [
+    ...(await prisma.catawikiObject.findMany({ where, select: { stock: true } })),
+    ...(await prisma.sale.findMany({ where: { ...where, marketplaceId: MarketplaceType.BOL }, select: { stock: true } })),
+  ];
+  for (const o of rows) {
     const e = o.stock as unknown as Effect;
     for (const [id, want] of Object.entries(e.want)) add(units, id, want - (e.took[id] ?? 0) - (e.shop[id] ?? 0));
   }

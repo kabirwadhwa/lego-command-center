@@ -168,8 +168,9 @@ export async function applyShopifyStockChanges(tx: Tx, changes: ShopifyStockChan
 export const CATCH_UP_ID = "shopify-catch-up";
 
 /**
- * Once, at the first read after the release: takes off the Shopify sales the sheet never recorded.
- * `before` is when that read started: later orders arrive as normal stock changes.
+ * Once, at the first read after a release: takes off the Shopify sales the sheet never recorded,
+ * from the marker's `lastSyncAt` up to its `lastOrderSyncAt`. Without that end it runs up to
+ * `before`, when that read started: later orders arrive as normal stock changes.
  */
 export async function catchUpShopifySales(before: Date): Promise<StockProblem[]> {
   return prisma.$transaction(
@@ -177,6 +178,7 @@ export async function catchUpShopifySales(before: Date): Promise<StockProblem[]>
       await lockStockSources(tx);
       const marker = await tx.integrationSync.findUnique({ where: { id: CATCH_UP_ID } });
       if (!marker?.lastSyncAt) return [];
+      const until = marker.lastOrderSyncAt ?? before;
       const sold = await tx.saleItem.groupBy({
         by: ["productVariantId"],
         where: {
@@ -185,7 +187,7 @@ export async function catchUpShopifySales(before: Date): Promise<StockProblem[]>
             externalOrderId: { startsWith: "gid://" },
             status: "COMPLETED",
             duplicateOf: null,
-            saleDate: { gte: marker.lastSyncAt, lt: before },
+            saleDate: { gte: marker.lastSyncAt, lt: until },
             NOT: { notes: { contains: " · REFUNDED · " } },
           },
         },
@@ -194,7 +196,7 @@ export async function catchUpShopifySales(before: Date): Promise<StockProblem[]>
       const { problems } = await applyShopifyStockChanges(
         tx,
         sold.map((s) => ({ productVariantId: s.productVariantId, from: s._sum.quantity ?? 0, to: 0 })),
-        `Shopify sales since ${day.format(marker.lastSyncAt)} that the Google Sheet does not have`
+        `Shopify sales from ${day.format(marker.lastSyncAt)} to ${day.format(until)} that the Google Sheet does not have`
       );
       await tx.integrationSync.delete({ where: { id: CATCH_UP_ID } });
       return problems;

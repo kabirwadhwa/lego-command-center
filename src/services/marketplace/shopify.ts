@@ -57,6 +57,11 @@ export async function resolveShopifyAccessToken(
   return json.access_token;
 }
 
+/** The next call asks for a new token: a cached one does not have permissions added since. */
+export function forgetShopifyAccessToken(): void {
+  tokenCache.clear();
+}
+
 export class ShopifyAdapter implements MarketplaceAdapter {
   private mode: "REAL" | "DEMO";
   private credentials?: {

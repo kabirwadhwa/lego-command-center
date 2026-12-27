@@ -130,10 +130,11 @@ export default function SheetSyncClient({
           </div>
         )}
         <p className="text-[11px] text-slate-500 font-medium">
-          The sheet&apos;s <b>LOTS</b> tab is the source of truth until you switch fully to the tool: every sync rebuilds stock per set and per
+          The sheet&apos;s <b>LOTS</b> tab sets the stock: every sync rebuilds stock per set and per
           owner (Company / Private) from the lot lines, mirrors the lots as purchases (DELIVERY lines appear as pending in Receiving), imports
           the <b>SALES</b> tab as sales history, and takes themes from <b>ENRICHMENT</b>. Stock you add in the tool itself (Purchases →
-          Receiving) is never overwritten.
+          Receiving) is never overwritten, and a set that changed on Shopify after its number last moved in the sheet keeps the Shopify
+          change.
         </p>
       </div>
 
@@ -228,7 +229,7 @@ export default function SheetSyncClient({
             <label className="flex items-center gap-2">
               Auto-sync every
               <input type="number" min={0} max={1440} className={`${input} w-20`} value={cfg.autoSyncMinutes} onChange={f("autoSyncMinutes")} />
-              minutes (0 = off; runs when someone opens Inventory)
+              minutes (0 = off)
             </label>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={cfg.zeroMissing} onChange={f("zeroMissing")} />

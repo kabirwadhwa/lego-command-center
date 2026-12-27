@@ -1,19 +1,12 @@
 import Link from "next/link";
-import { after } from "next/server";
 import prisma from "@/lib/prisma";
 import { checkRole } from "@/lib/auth";
 import { UserRole, MarketplaceType } from "@prisma/client";
 import { shopifyEnvConfigured } from "@/services/marketplace/factory";
-import { runShopifyStoreSync, recordShopifySyncFailure, ShopifySyncSummary } from "@/services/marketplace/shopifyStoreSync";
+import type { ShopifySyncSummary } from "@/services/marketplace/shopifyStoreSync";
 import ShopifyStoreClient, { StoreRow } from "@/components/ShopifyStoreClient";
 
 export const dynamic = "force-dynamic";
-
-const AUTO_SYNC_HOURS = 6;
-
-function isStale(last: Date | null | undefined): boolean {
-  return !last || Date.now() - last.getTime() > AUTO_SYNC_HOURS * 3600_000;
-}
 
 export default async function ShopifyStorePage() {
   await checkRole([UserRole.ADMIN, UserRole.FAMILY_SELLER]);
@@ -25,29 +18,17 @@ export default async function ShopifyStorePage() {
     prisma.integrationSync.findUnique({ where: { id: "shopify" } }),
     prisma.shopifyStoreVariant.findMany({ orderBy: [{ status: "asc" }, { productTitle: "asc" }] }),
     prisma.sale.findMany({
-      where: { marketplaceId: MarketplaceType.SHOPIFY, NOT: { externalOrderId: { startsWith: "SHEET:" } } },
+      where: { marketplaceId: MarketplaceType.SHOPIFY, duplicateOf: null, NOT: { externalOrderId: { startsWith: "SHEET:" } } },
       orderBy: { saleDate: "desc" },
       take: 8,
       select: { id: true, saleDate: true, grossRevenue: true, status: true, notes: true },
     }),
     prisma.sale.aggregate({
-      where: { marketplaceId: MarketplaceType.SHOPIFY, NOT: { externalOrderId: { startsWith: "SHEET:" } }, status: "COMPLETED" },
+      where: { marketplaceId: MarketplaceType.SHOPIFY, duplicateOf: null, NOT: { externalOrderId: { startsWith: "SHEET:" } }, status: "COMPLETED" },
       _count: true,
       _sum: { grossRevenue: true },
     }),
   ]);
-
-  // Keep the mirror fresh without anyone pressing a button.
-  const stale = isStale(state?.lastSyncAt);
-  if (configured && stale) {
-    after(async () => {
-      try {
-        await runShopifyStoreSync();
-      } catch (err) {
-        await recordShopifySyncFailure(err);
-      }
-    });
-  }
 
   // Our side: company stock per variant + cached BrickEconomy value per set.
   const variantIds = [...new Set(variants.map((v) => v.productVariantId).filter((x): x is string => !!x))];
@@ -101,8 +82,8 @@ export default async function ShopifyStorePage() {
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight">Shopify store</h1>
           <p className="mt-1 text-xs text-slate-400">
-            Read-only mirror of {domain ?? "the store"}: prices, stock and orders. Nothing is written to Shopify and orders do not
-            move stock while the Google Sheet is the stock source.
+            Live from {domain ?? "the store"}: prices, stock and orders. Nothing is written to Shopify. When stock changes on Shopify,
+            our stock changes with it, until the Google Sheet has a newer number for that set.
           </p>
         </div>
       </div>
@@ -123,7 +104,7 @@ export default async function ShopifyStorePage() {
           lastSyncAt={state?.lastSyncAt?.toISOString() ?? null}
           lastStatus={state?.lastStatus ?? null}
           summary={summary}
-          syncingInBackground={stale}
+          webhookStatus={state?.webhookStatus ?? null}
         />
       )}
 

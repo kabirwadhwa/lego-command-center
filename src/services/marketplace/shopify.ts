@@ -9,6 +9,7 @@ import {
 import { MarketplaceType, SyncStatus } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { withShopifyLock } from "./shopifyLock";
 
 export const SHOPIFY_API_VERSION = "2026-07";
 
@@ -465,6 +466,10 @@ export class ShopifyAdapter implements MarketplaceAdapter {
   }
 
   async syncInventory(sku: string, quantity: number, jobId?: string): Promise<{ success: boolean; status: SyncStatus; error?: string }> {
+    return withShopifyLock(() => this.pushInventory(sku, quantity, jobId));
+  }
+
+  private async pushInventory(sku: string, quantity: number, jobId?: string): Promise<{ success: boolean; status: SyncStatus; error?: string }> {
     if (this.mode === "DEMO") {
       console.log(`[DEMO Shopify] Synced SKU ${sku} quantity to ${quantity}`);
       return { success: true, status: "SUCCESS" };
@@ -593,6 +598,11 @@ export class ShopifyAdapter implements MarketplaceAdapter {
             quantity: quantity,
             lastSyncedAt: new Date(),
           },
+        });
+        // Our own change must not come back as a Shopify change that moves our stock.
+        await prisma.shopifyStoreVariant.updateMany({
+          where: { id: listing.externalListingId, quantity: { not: null } },
+          data: { quantity: { increment: quantity - currentRemoteQty } },
         });
       }
 

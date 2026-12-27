@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { ActorType, InventoryTransactionType, Prisma } from "@prisma/client";
 import {
@@ -12,8 +12,16 @@ import {
 } from "./parse";
 import { settlePlacements } from "@/services/locationService";
 import { rebuildCatawikiSales } from "@/services/catawiki/catawikiSales";
-
-type Tx = Prisma.TransactionClient;
+import {
+  StockProblem,
+  canonicalAccount,
+  carryPending,
+  checkStockDiscrepancies,
+  lockStockSources,
+  markLiveChange,
+  scaleCost,
+} from "@/services/marketplace/shopifyStock";
+import { linkShopifySalesToSheet } from "@/services/marketplace/shopifyStoreSync";
 
 export interface SyncSummary {
   source: string;
@@ -32,6 +40,8 @@ export interface SyncSummary {
   unitsAdded: number;
   unitsRemoved: number;
   variantsZeroed: number;
+  /** Sets where a newer Shopify change was kept. Missing in summaries from before December 2026. */
+  shopifyKept?: number;
   protectedVariants: number;
   locationsSet: number;
   placeholderListingsRemoved: number;
@@ -49,25 +59,15 @@ function chunk<T>(arr: T[], n: number): T[][] {
   return out;
 }
 
-async function canonicalAccount(tx: Tx, type: "COMPANY" | "PERSONAL", fallbackName: string) {
-  const accounts = await tx.inventoryAccount.findMany({ where: { type, status: "ACTIVE" }, orderBy: { createdAt: "asc" } });
-  if (accounts.length === 0) {
-    return tx.inventoryAccount.create({ data: { name: fallbackName, type, status: "ACTIVE" } });
-  }
-  if (accounts.length === 1) return accounts[0];
-  // Several accounts of the same type (demo seed + import seed): use the one holding the most stock.
-  const sums = await tx.inventoryBalance.groupBy({
-    by: ["inventoryAccountId"],
-    where: { inventoryAccountId: { in: accounts.map((a) => a.id) } },
-    _sum: { quantity: true },
-  });
-  const qty = new Map(sums.map((s) => [s.inventoryAccountId, s._sum.quantity ?? 0]));
-  return [...accounts].sort((a, b) => (qty.get(b.id) ?? 0) - (qty.get(a.id) ?? 0))[0];
+/** Same content, same fingerprint: lets the automatic sync skip a sheet nobody touched. */
+export function sheetHash(input: { lots: Grid; sales?: Grid | null; enrichment?: Grid | null }): string {
+  return createHash("sha256").update(JSON.stringify([input.lots, input.sales ?? null, input.enrichment ?? null])).digest("hex");
 }
 
 /**
- * One-way mirror Google Sheet → tool. The sheet (LOTS tab) is the source of truth for stock until the
- * business switches to the tool. Safe to run repeatedly: results only depend on the sheet content.
+ * One-way mirror Google Sheet → tool. Stock per set follows the sheet (LOTS tab), except where Shopify
+ * changed after the sheet's number last moved: that change is kept (see shopifyStock.ts).
+ * Safe to run repeatedly.
  */
 export async function runSheetSync(input: {
   lots: Grid;
@@ -85,8 +85,10 @@ export async function runSheetSync(input: {
   issues.push(...salesParsed.issues);
   const enrichment = new Map(parseEnrichment(input.enrichment ?? []).map((e) => [e.setKey, e]));
 
+  const conflicts: StockProblem[] = [];
   const summary = await prisma.$transaction(
     async (tx) => {
+      await lockStockSources(tx);
       const company = await canonicalAccount(tx, "COMPANY", "Vervliet Enterprises");
       const personal = await canonicalAccount(tx, "PERSONAL", "Private");
       const accountFor = (l: { ownership: string }) => (l.ownership === "PRIVATE" ? personal.id : company.id);
@@ -186,6 +188,14 @@ export async function runSheetSync(input: {
       const allLocNames = [...new Set([...locs.values()].flatMap((s) => [...s]))];
       if (allLocNames.length) await tx.stockLocation.createMany({ data: allLocNames.map((name) => ({ name })), skipDuplicates: true });
 
+      // The sheet's previous numbers, before its lots are rebuilt: shows which sets the sheet changed.
+      const before = await tx.purchaseItem.groupBy({
+        by: ["productVariantId"],
+        where: { purchase: { source: "SHEET" }, inventoryAccountId: company.id, qtyRemaining: { gt: 0 } },
+        _sum: { qtyRemaining: true },
+      });
+      const sheetBefore = new Map(before.map((b) => [b.productVariantId, b._sum.qtyRemaining ?? 0]));
+
       // ---- 4. Purchases = lots (rebuilt from the sheet every run) ----
       await tx.purchaseItem.deleteMany({ where: { purchase: { source: "SHEET" } } });
       await tx.purchase.deleteMany({ where: { source: "SHEET" } });
@@ -261,6 +271,33 @@ export async function runSheetSync(input: {
       });
       const protectedSet = new Set(protectedRows.map((p) => p.productVariantId));
 
+      // Shopify changes the sheet does not show yet stay on top of the sheet's number.
+      let shopifyKept = 0;
+      const inSheet = new Set(keys.map(variantId));
+      for (const p of await tx.shopifyStockPending.findMany()) {
+        const v = p.productVariantId;
+        const key = `${v}|${company.id}`;
+        const t = target.get(key);
+        // This sync leaves the stock of these sets alone.
+        if (!t && (protectedSet.has(v) || !(inSheet.has(v) || input.zeroMissing))) continue;
+        const next = t?.qty ?? 0;
+        const prev = sheetBefore.get(v) ?? 0;
+        const { carry, conflict } = before.length ? carryPending(prev, next, p.units) : { carry: 0, conflict: false };
+        if (conflict) {
+          conflicts.push({
+            productVariantId: v,
+            text: `The Google Sheet went from ${prev} to ${next} after Shopify changed by ${p.units > 0 ? "+" : ""}${p.units}. The tool follows the sheet (${next}): check that the Shopify change is in it.`,
+          });
+        }
+        if (carry === 0) await tx.shopifyStockPending.delete({ where: { productVariantId: v } });
+        else {
+          if (carry !== p.units) await tx.shopifyStockPending.update({ where: { productVariantId: v }, data: { units: carry } });
+          const qty = Math.max(0, next + carry);
+          target.set(key, { v, a: company.id, qty, ...scaleCost(next, t?.kq ?? 0, t?.kt ?? 0, qty) });
+          shopifyKept++;
+        }
+      }
+
       const balances = await tx.inventoryBalance.findMany();
       const seen = new Set<string>();
       const upserts: { v: string; a: string; qty: number; kq: number; kt: number }[] = [];
@@ -268,7 +305,6 @@ export async function runSheetSync(input: {
       let added = 0;
       let removed = 0;
       const zeroed = new Set<string>();
-      const sheetVariantIds = new Set(keys.map(variantId));
 
       const push = (v: string, a: string, cur: number, t: { qty: number; kq: number; kt: number }, curKq: number, curKt: number) => {
         const sameCost = curKq === t.kq && Math.abs(curKt - t.kt) < 0.005;
@@ -301,11 +337,11 @@ export async function runSheetSync(input: {
         } else if (
           b.quantity !== 0 &&
           !protectedSet.has(b.productVariantId) &&
-          (sheetVariantIds.has(b.productVariantId) || input.zeroMissing)
+          (inSheet.has(b.productVariantId) || input.zeroMissing)
         ) {
           // No stock for this set/account in the sheet (sold out, moved owner, or not in the sheet at all) → 0
           push(b.productVariantId, b.inventoryAccountId, b.quantity, { qty: 0, kq: 0, kt: 0 }, b.knownCostQuantity, Number(b.knownCostTotal));
-          if (!sheetVariantIds.has(b.productVariantId)) zeroed.add(b.productVariantId);
+          if (!inSheet.has(b.productVariantId)) zeroed.add(b.productVariantId);
         }
       }
       for (const [key, t] of target) if (!seen.has(key)) push(t.v, t.a, 0, t, 0, 0);
@@ -420,6 +456,7 @@ export async function runSheetSync(input: {
         unitsAdded: added,
         unitsRemoved: removed,
         variantsZeroed: zeroed.size,
+        shopifyKept,
         protectedVariants: protectedSet.size,
         locationsSet: locUpdates.length,
         placeholderListingsRemoved: fakeListingsCount,
@@ -446,12 +483,16 @@ export async function runSheetSync(input: {
   // Lots and sheet sales were just rebuilt: link the Catawiki sales to them again.
   await rebuildCatawikiSales().catch((err) => console.error("[catawiki] relink after sheet sync failed:", err));
 
+  await linkShopifySalesToSheet().catch((err) => console.error("[shopify] relink after sheet sync failed:", err));
+
   summary.durationMs = Date.now() - started;
   await prisma.sheetSync.upsert({
     where: { id: "default" },
-    update: { lastSyncAt: new Date(), lastStatus: "OK", lastSummaryJson: JSON.stringify(summary) },
-    create: { id: "default", lastSyncAt: new Date(), lastStatus: "OK", lastSummaryJson: JSON.stringify(summary) },
+    update: { lastSyncAt: new Date(), lastStatus: "OK", lastSummaryJson: JSON.stringify(summary), lastHash: sheetHash(input) },
+    create: { id: "default", lastSyncAt: new Date(), lastStatus: "OK", lastSummaryJson: JSON.stringify(summary), lastHash: sheetHash(input) },
   });
+  await markLiveChange();
+  await checkStockDiscrepancies(conflicts).catch((err) => console.error("[stock check]", err));
   return summary;
 }
 

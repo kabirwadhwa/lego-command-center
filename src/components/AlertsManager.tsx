@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AlertType, AlertSeverity } from "@prisma/client";
-import { resolveUnmatchedSkuAction } from "@/app/actions/marketplaceActions";
+import { closeStockAlertAction, resolveUnmatchedSkuAction } from "@/app/actions/marketplaceActions";
 
 interface AlertConfig {
   id: string;
@@ -31,7 +31,9 @@ interface AlertsManagerProps {
 }
 
 export default function AlertsManager({ initialAlerts, catalogVariants }: AlertsManagerProps) {
-  const [alerts, setAlerts] = useState<AlertConfig[]>(initialAlerts);
+  // The page reloads its alerts by itself; only what was closed here is kept as state.
+  const [closed, setClosed] = useState<string[]>([]);
+  const alerts = initialAlerts.filter((a) => !closed.includes(a.id));
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   
   // Resolution form state
@@ -60,7 +62,7 @@ export default function AlertsManager({ initialAlerts, catalogVariants }: Alerts
       const res = await resolveUnmatchedSkuAction(alertId, selectedVariantId, resolutionType);
       if (res.success) {
         // Remove from list
-        setAlerts(prev => prev.filter(a => a.id !== alertId));
+        setClosed(prev => [...prev, alertId]);
         setResolvingId(null);
       } else {
         setResolutionError(res.error || "Failed to resolve unmatched SKU.");
@@ -70,6 +72,12 @@ export default function AlertsManager({ initialAlerts, catalogVariants }: Alerts
     } finally {
       setExecuting(false);
     }
+  };
+
+  const handleClose = async (alertId: string) => {
+    const res = await closeStockAlertAction(alertId);
+    if (res.success) setClosed(prev => [...prev, alertId]);
+    else alert(res.error);
   };
 
   const parseUnmatchedOrderDetails = (message: string) => {
@@ -127,7 +135,7 @@ export default function AlertsManager({ initialAlerts, catalogVariants }: Alerts
                           ? "bg-amber-500/10 text-amber-400 border border-amber-500/25" 
                           : "bg-blue-500/10 text-blue-400 border border-blue-500/25"
                       }`}>
-                        {a.type.replace("_", " ")}
+                        {a.type.replaceAll("_", " ")}
                       </span>
                       <span className="text-slate-400 text-[10px] font-medium">
                         {new Date(a.createdAt).toLocaleString()}
@@ -145,6 +153,15 @@ export default function AlertsManager({ initialAlerts, catalogVariants }: Alerts
                       <p className="text-slate-100 text-xs font-semibold leading-relaxed">{a.message}</p>
                     )}
                   </div>
+
+                  {a.type === AlertType.RECONCILIATION_DISCREPANCY && (
+                    <button
+                      onClick={() => handleClose(a.id)}
+                      className="py-1.5 px-3 bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs rounded-lg transition-colors shrink-0"
+                    >
+                      Checked, close
+                    </button>
+                  )}
 
                   {isUnmatched && !isResolving && (
                     <button

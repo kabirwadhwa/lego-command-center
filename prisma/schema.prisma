@@ -387,6 +387,7 @@ model SheetSync {
   lastSyncAt      DateTime?
   lastStatus      String?
   lastSummaryJson String?
+  lastHash        String?   // Content of the last sheet applied: an unchanged sheet is not applied again
   updatedAt       DateTime  @updatedAt
 }
 
@@ -643,7 +644,18 @@ model IntegrationSync {
   lastStatus      String?
   lastSummaryJson String?
   lastOrderSyncAt DateTime?
+  liveOrdersAt    DateTime? // Orders changed up to here were read by the live check
+  webhookStatus   String?   // "OK", or why Shopify cannot notify us
   updatedAt       DateTime  @updatedAt
+}
+
+// Stock changes that came from Shopify and that the Google Sheet does not show yet.
+// The next sheet sync keeps them until the sheet's own number moves.
+model ShopifyStockPending {
+  productVariantId String    @id
+  units            Int       // negative = sold on Shopify, positive = added there
+  since            DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 }
 
 // ---------------------------------------------------------------------------

@@ -3,16 +3,19 @@ import { checkRole } from "@/lib/auth";
 import { UserRole } from "@prisma/client";
 import ScoutingClient, { WatchItem, RuleRow } from "@/components/ScoutingClient";
 import type { RadarState } from "@/components/RadarPanel";
-import { getSettings, getUsage } from "@/services/scouting/radar/radarService";
+import { getSettings } from "@/services/scouting/radar/radarService";
+import { getUsage } from "@/services/scouting/usage";
 import { channelsConfigured } from "@/services/scouting/radar/alerts";
 import { unlockerEnabled } from "@/services/scouting/pageVerify";
+import { serverSeesEuPrices } from "@/services/bricklink/euClient";
+import { apiKey } from "@/services/pricing/setFacts/brickEconomyClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function ScoutingPage() {
   const user = await checkRole([UserRole.VIEWER, UserRole.FAMILY_SELLER, UserRole.ADMIN]);
 
-  const [items, rules, settings, usage, radarSets, radarRuns, openOffers] = await Promise.all([
+  const [items, rules, settings, usage, radarSets, radarRuns, openOffers, channels] = await Promise.all([
     prisma.scoutItem.findMany({ orderBy: [{ updatedAt: "desc" }], take: 500 }),
     prisma.scoutRule.findMany({
       orderBy: { createdAt: "asc" },
@@ -23,6 +26,7 @@ export default async function ScoutingPage() {
     prisma.radarSet.findMany({ orderBy: [{ pinned: "desc" }, { score: "desc" }], take: 3000 }),
     prisma.radarRun.findMany({ orderBy: { startedAt: "desc" }, take: 20 }),
     prisma.scoutItem.count({ where: { origin: "AUTO", gone: false, status: { in: ["WATCHLIST", "TO_REVIEW"] } } }),
+    channelsConfigured(),
   ]);
 
   const iso = (d: Date | null) => d?.toISOString() ?? null;
@@ -40,6 +44,7 @@ export default async function ScoutingPage() {
       minConfidence: settings.minConfidence,
       targetMarginPct: settings.targetMarginPct,
       sellChannel: settings.sellChannel,
+      shippingPerUnit: settings.shippingPerUnit,
       hotSize: settings.hotSize,
       warmSize: settings.warmSize,
       hotHours: settings.hotHours,
@@ -101,7 +106,10 @@ export default async function ScoutingPage() {
       note: r.note,
       error: r.error,
     })),
-    channels: channelsConfigured(),
+    channels,
+    searchKey: !!process.env.BRAVE_SEARCH_API_KEY?.trim(),
+    factsKey: !!apiKey(),
+    brickLink: unlockerEnabled() || serverSeesEuPrices(),
     unlocker: unlockerEnabled(),
     openOffers,
   };

@@ -2,14 +2,14 @@
  * Radar (auto-scouting): scoring, tiers, change detection, alerts, gone detection,
  * budgets and the lock. Network sources are mocked; the database is real.
  */
-const bl = { offers: [] as unknown[], error: null as string | null };
+const bl = { offers: [] as unknown[], error: null as string | null, complete: true };
 const blOffer = (seller: string, price: number) => ({
   source: "BRICKLINK", seller, host: "bricklink.com", country: "NL", url: `https://store.bricklink.com/${seller}?itemID=1`, title: "Radar set",
   askPrice: price, currency: "EUR", quantityAvailable: 2, condition: "NEW", priceFrom: "LISTING", exactMatch: true,
   availability: "IN_STOCK", evidence: "BrickLink lot", checkedAt: "2026-12-02T10:00:00.000Z", aiStatus: null,
 });
 jest.mock("@/services/scouting/sources", () => ({
-  scanBrickLink: jest.fn(async () => ({ offers: bl.offers, soldNewAvg: 600, soldNewUnits: 40, storesWithStock: 2, skippedNonEur: 0, error: bl.error })),
+  scanBrickLink: jest.fn(async () => ({ offers: bl.offers, soldNewAvg: 600, soldNewUnits: 40, storesWithStock: 2, skippedNonEur: 0, complete: bl.complete, seenUpTo: 100, loads: 1, error: bl.error })),
   scanWeb: jest.fn(async () => ({ offers: [], unverified: [], queries: 3, pagesChecked: 0, aiChecked: 0, unlockerUsed: 0, unlockerEnabled: false, error: null })),
 }));
 jest.mock("@/services/pricing/setFacts/setFactsService", () => ({
@@ -79,16 +79,19 @@ describe("radar — pure rules", () => {
 describe("radar — scanning with the database", () => {
   const fetchSpy = jest.spyOn(global, "fetch");
   const slackPosts: string[] = [];
+  let slackDown = false;
 
   beforeAll(async () => {
     process.env.SLACK_WEBHOOK_URL = "https://hooks.slack.test/x";
     fetchSpy.mockImplementation(async (url, init) => {
       if (String(url).startsWith("https://hooks.slack.test")) {
+        if (slackDown) return new Response("down", { status: 500 });
         slackPosts.push(JSON.parse(String(init?.body)).text);
         return new Response("ok", { status: 200 });
       }
       throw new Error(`unexpected fetch ${url}`);
     });
+    await prisma.radarUsage.deleteMany();
     await prisma.radarSettings.deleteMany();
     await prisma.radarSet.deleteMany({ where: { setNumber: SET } });
     await prisma.scoutItem.deleteMany({ where: { setNumber: SET } });
@@ -158,6 +161,57 @@ describe("radar — scanning with the database", () => {
     bl.offers = [blOffer("cheap", 370)];
     await radarTick("SCHEDULE", { onlySet: SET });
     expect(slackPosts).toHaveLength(3);
+  });
+
+  const item = () => prisma.scoutItem.findFirstOrThrow({ where: { setNumber: SET, seller: "cheap" } });
+
+  it("an offer that got too expensive shows today's price and verdict, and alerts when it is a deal again", async () => {
+    const before = slackPosts.length;
+    bl.offers = [blOffer("cheap", 590)];
+    await radarTick("SCHEDULE", { onlySet: SET });
+    expect(await item()).toMatchObject({ gone: false, verdict: "PASS", suggestedQty: 0 });
+    expect(Number((await item()).askPrice)).toBe(590);
+    expect(slackPosts).toHaveLength(before);
+    bl.offers = [blOffer("cheap", 370)];
+    await radarTick("SCHEDULE", { onlySet: SET });
+    expect((await item()).verdict).toBe("BUY");
+    expect(slackPosts).toHaveLength(before + 1);
+  });
+
+  it("an alert that could not be sent goes out with the next run", async () => {
+    const before = slackPosts.length;
+    slackDown = true;
+    bl.offers = [blOffer("cheap", 340)];
+    const failed = await radarTick("SCHEDULE", { onlySet: SET });
+    expect(failed.alertsSent).toBe(0);
+    expect(failed.errors.join()).toMatch(/Slack: HTTP 500/);
+    expect((await item()).alertedAt).toBeNull();
+    slackDown = false;
+    expect((await radarTick("SCHEDULE", { onlySet: SET })).alertsSent).toBe(1);
+    expect(slackPosts).toHaveLength(before + 1);
+    expect(slackPosts[before]).toMatch(/price drop from €370.00/);
+  });
+
+  it("a sold-out offer is marked gone; one BrickLink did not return is not", async () => {
+    bl.offers = [];
+    bl.complete = false;
+    await radarTick("SCHEDULE", { onlySet: SET });
+    expect((await item()).gone).toBe(false);
+    bl.complete = true;
+    bl.offers = [{ ...blOffer("cheap", 340), availability: "OUT_OF_STOCK" }];
+    await radarTick("SCHEDULE", { onlySet: SET });
+    expect(await item()).toMatchObject({ gone: true, notes: expect.stringMatching(/gone: sold out$/) });
+  });
+
+  it("a run cut off by a restart is closed, and a failed scan is tried again within the hour", async () => {
+    const dead = await prisma.radarRun.create({ data: { trigger: "SCHEDULE" } });
+    bl.error = "BrickLink blocked this server";
+    await radarTick("SCHEDULE", { onlySet: SET });
+    bl.error = null;
+    expect(await prisma.radarRun.findUniqueOrThrow({ where: { id: dead.id } })).toMatchObject({ status: "ERROR", error: expect.stringMatching(/Interrupted/) });
+    const set = await prisma.radarSet.findUniqueOrThrow({ where: { setNumber: SET } });
+    expect(set.nextScanAt!.getTime()).toBeLessThan(Date.now() + 61 * 60 * 1000);
+    expect((await prisma.radarSettings.findUniqueOrThrow({ where: { id: "default" } })).lockUntil).toBeNull();
   });
 
   it("respects the switch, the lock and the daily budget", async () => {

@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import RadarPanel, { RadarState } from "@/components/RadarPanel";
+import ScoutHealth from "@/components/ScoutHealth";
 import { useRouter } from "next/navigation";
 import {
   scoutAction,
@@ -120,6 +121,7 @@ export default function ScoutingClient(props: { items: WatchItem[]; rules: RuleR
   ];
   return (
     <div className="space-y-5">
+      <ScoutHealth radar={props.radar} canEdit={props.canEdit} />
       <div className="flex gap-2">
         {tabs.map(([k, label]) => (
           <button
@@ -376,6 +378,9 @@ function ResultView({
           {r.brickLink.skippedNonEur > 0 && (
             <p className="text-slate-500">{r.brickLink.skippedNonEur} BrickLink lots skipped: priced in another currency</p>
           )}
+          {r.brickLink.skippedIncomplete > 0 && (
+            <p className="text-slate-500">{r.brickLink.skippedIncomplete} BrickLink lots skipped: seller marks them incomplete</p>
+          )}
           <p className="text-slate-500">
             {r.web.pagesChecked} shop pages checked live
             {r.web.unlockerEnabled ? `, ${r.web.unlockerUsed} blocked shops loaded via unblocker` : " (unblocker off)"}
@@ -429,6 +434,7 @@ function ResultView({
                     </td>
                     <td className={`whitespace-nowrap px-3 py-2 font-semibold ${o.availability === "OUT_OF_STOCK" ? "text-slate-500 line-through" : "text-white"}`}>
                       {eur(o.askPrice)}
+                      {!!o.shipping && <span className="block text-[10px] font-normal text-slate-400">+ {eur(o.shipping)} delivery</span>}
                       {o.url && rechecks[o.url] && (
                         <span className="block text-[10px] font-normal text-sky-300">
                           {rechecks[o.url] === "…"
@@ -454,7 +460,10 @@ function ResultView({
                     <td className="px-3 py-2 text-slate-200">{e.suggestedQty || DASH}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-slate-400">{eur(e.maxBudget)}</td>
                     <td className={`px-3 py-2 ${CONF_CLASS[e.confidence]}`}>{e.confidence}</td>
-                    <td className="max-w-[280px] truncate px-3 py-2 text-slate-500" title={e.reasons.join(" · ")}>{e.reasons.join(" · ")}</td>
+                    <td className="max-w-[280px] px-3 py-2 text-slate-500" title={e.reasons.join(" · ")}>
+                      {!!o.warnings?.length && <span className="block text-amber-300">⚠ {o.warnings.join(" · ")}</span>}
+                      <span className="block truncate">{e.reasons.filter((x) => !o.warnings?.includes(x)).join(" · ")}</span>
+                    </td>
                     <td className="whitespace-nowrap px-3 py-2">
                       {o.source === "WEB" && o.url && (
                         <button onClick={() => recheck(o.url!)} className="mr-1 rounded bg-slate-800 px-2 py-1 text-[11px] hover:bg-slate-700" title="Read the page again now">

@@ -744,6 +744,7 @@ model RadarSettings {
   minConfidence   String    @default("MEDIUM")
   targetMarginPct Float     @default(20)
   sellChannel     String    @default("SHOPIFY")
+  shippingPerUnit Float     @default(0) // € delivery to us when the shop does not state it
   hotSize         Int       @default(20)
   warmSize        Int       @default(60)
   hotHours        Int       @default(6)

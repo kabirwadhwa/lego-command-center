@@ -5,7 +5,8 @@
  *   1. take the lock (two ticks never overlap)
  *   2. rebuild the set list once a day (universe.ts)
  *   3. scan the sets that are due — HOT first, then WARM, then COLD — within
- *      the daily Brave / Bright Data budgets
+ *      the daily Brave / Bright Data budgets. Shops are searched for about once
+ *      a day per set; in between, the known shop pages are read again
  *   4. for every offer that passes the rules: remember it; if it is NEW or its
  *      price DROPPED, queue it for review and alert (BUY = instant, MAYBE = daily digest)
  *   5. open offers that disappeared are re-checked and marked "gone"
@@ -16,16 +17,24 @@
 
 import prisma from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { scoutSet, saveOffer, splitList, ScoredOffer, ScoutResult } from "../scoutService";
+import { scoutSet, saveOffer, splitList, paidLoads, priceBand, ScoredOffer, ScoutResult } from "../scoutService";
 import { confidenceRank } from "../evaluate";
 import { verifyPage, unlockerEnabled } from "../pageVerify";
+import { addUsage, getUsage } from "../usage";
 import { rebuildRadar, tierHours, Tier, RebuildSummary } from "./universe";
 import { AlertOffer, sendAlert } from "./alerts";
 
 export type RadarSettingsRow = Awaited<ReturnType<typeof prisma.radarSettings.findUniqueOrThrow>>;
 
 const HOUR = 3600 * 1000;
-const LOCK_MS = 25 * 60 * 1000;
+/** Renewed before every set, so a crashed run frees the Radar within this time. */
+const LOCK_MS = 15 * 60 * 1000;
+/** Search for new shops at most this often per set. */
+const DISCOVER_EVERY_MS = 20 * HOUR;
+/** Paid loads one set may use for blocked shops, so a few sets cannot eat the day's budget. */
+const WEB_UNLOCKER_PER_SET = 8;
+/** A scan that failed is tried again after this, not after the full interval. */
+const RETRY_MS = 1 * HOUR;
 /** A price must fall at least this much (relative) to count as a drop. */
 const DROP = 0.02;
 /** BrickLink requests per set when it goes through the unblocker (search, listings, price guide). */
@@ -33,18 +42,6 @@ const BRICKLINK_UNLOCKER_LOADS = 3;
 
 export async function getSettings(): Promise<RadarSettingsRow> {
   return prisma.radarSettings.upsert({ where: { id: "default" }, create: { id: "default" }, update: {} });
-}
-
-export const today = (d = new Date()) => d.toISOString().slice(0, 10);
-
-export async function getUsage(day = today()) {
-  return prisma.radarUsage.upsert({ where: { day }, create: { day }, update: {} });
-}
-
-async function addUsage(delta: Partial<Record<"braveQueries" | "unlockerLoads" | "factsCalls" | "setsScanned" | "alerts", number>>) {
-  const day = today();
-  const inc = Object.fromEntries(Object.entries(delta).filter(([, v]) => v).map(([k, v]) => [k, { increment: v }]));
-  await prisma.radarUsage.upsert({ where: { day }, create: { day, ...delta }, update: inc });
 }
 
 /** True when the offer is worth a person's attention under the radar rules. */
@@ -67,6 +64,11 @@ export function changeKind(
   const ref = existing.alertedPrice ?? existing.lastSeenPrice;
   if (ref !== null && price < ref * (1 - DROP)) return "PRICE_DROP";
   return null;
+}
+
+/** Calendar day in Brussels, where the digest hour is set. */
+export function brusselsDay(d = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Brussels", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
 
 export function brusselsHour(d = new Date()): number {
@@ -96,11 +98,10 @@ async function scanOne(
   tier: Tier,
   st: RadarSettingsRow,
   budget: { brave: number; unlocker: number },
-  sum: TickSummary,
-  instant: AlertOffer[]
+  sum: TickSummary
 ): Promise<void> {
   const countries = splitList(st.countries);
-  const useWeb = budget.brave >= countries.length && countries.length > 0;
+  const maySearch = budget.brave >= countries.length && countries.length > 0;
   const blViaUnlocker = unlockerEnabled();
   const useBrickLink = !blViaUnlocker || budget.unlocker >= BRICKLINK_UNLOCKER_LOADS;
   const scanStart = new Date();
@@ -108,35 +109,40 @@ async function scanOne(
   const res: ScoutResult = await scoutSet(setNumber, {
     countries,
     sellerCountries: splitList(st.sellerCountries),
-    includeWeb: useWeb,
+    includeWeb: countries.length > 0,
+    mayDiscover: maySearch,
+    discoverEveryMs: DISCOVER_EVERY_MS,
     includeBrickLink: useBrickLink,
     sellChannel: st.sellChannel,
     targetMarginPct: st.targetMarginPct,
+    shippingPerUnit: st.shippingPerUnit,
     factsTtlMs: 7 * 24 * HOUR,
-    unlockerMax: Math.max(0, budget.unlocker - (useBrickLink && blViaUnlocker ? BRICKLINK_UNLOCKER_LOADS : 0)),
+    unlockerMax: Math.min(WEB_UNLOCKER_PER_SET, Math.max(0, budget.unlocker - (useBrickLink && blViaUnlocker ? BRICKLINK_UNLOCKER_LOADS : 0))),
   });
 
   const brave = res.web.queries;
-  const unl = res.web.unlockerUsed + (useBrickLink && blViaUnlocker ? BRICKLINK_UNLOCKER_LOADS : 0);
+  const unl = paidLoads(res);
   budget.brave -= brave;
   budget.unlocker -= unl;
   sum.braveQueries += brave;
   sum.unlockerLoads += unl;
+  // Saved right away: a run cut off by a restart has still spent these.
+  await addUsage({ braveQueries: brave, unlockerLoads: unl, setsScanned: 1 });
   sum.setsScanned++;
   sum.offersSeen += res.offers.length;
   if (res.brickLink.error) sum.errors.push(`${setNumber}: ${res.brickLink.error}`);
-  if (res.web.error && res.web.queries > 0) sum.errors.push(`${setNumber}: ${res.web.error}`);
+  if (res.web.error) sum.errors.push(`${setNumber}: ${res.web.error}`);
 
-  const seenFingerprints = new Set<string>();
+  const seen = new Map(res.offers.map((o) => [o.fingerprint, o]));
   const good = res.offers.filter((o) => qualifies(o, st));
-  for (const o of res.offers) seenFingerprints.add(o.fingerprint);
 
   for (const o of good) {
     const ex = await prisma.scoutItem.findUnique({
       where: { fingerprint: o.fingerprint },
-      select: { id: true, status: true, gone: true, lastSeenPrice: true, alertedPrice: true, alertedAt: true },
+      select: { status: true, gone: true, verdict: true, lastSeenPrice: true, alertedPrice: true },
     });
-    const kind = changeKind(ex ? { gone: ex.gone, lastSeenPrice: num(ex.lastSeenPrice), alertedPrice: num(ex.alertedPrice) } : null, o.askPrice);
+    // An offer that had stopped being a deal and is one again counts as new.
+    const kind = changeKind(ex ? { gone: ex.gone || ex.verdict === "PASS", lastSeenPrice: num(ex.lastSeenPrice), alertedPrice: num(ex.alertedPrice) } : null, o.askPrice);
     const saved = await saveOffer(res, o, { status: "TO_REVIEW", origin: "AUTO" });
     const e = o.evaluation;
     const cap = st.maxBudget;
@@ -153,27 +159,7 @@ async function scanOne(
         ...(kind ? { alertedAt: null } : {}),
       },
     });
-    if (!kind) continue;
-    sum.newOrDropped++;
-    if (e.verdict === "BUY") {
-      instant.push({
-        setNumber: res.setNumber,
-        name: res.facts.name,
-        seller: o.seller,
-        country: o.country,
-        source: o.source,
-        askPrice: o.askPrice,
-        referencePrice: e.referencePrice,
-        discountPct: e.discountPct,
-        expectedProfit: e.expectedProfit,
-        verdict: e.verdict,
-        confidence: e.confidence,
-        url: o.url,
-        why: kind,
-        previousPrice: num(ex?.alertedPrice ?? null) ?? num(ex?.lastSeenPrice ?? null),
-      });
-      await prisma.scoutItem.update({ where: { id: saved.id }, data: { alertedAt: new Date(), alertedPrice: new Prisma.Decimal(o.askPrice.toFixed(2)) } });
-    }
+    if (kind) sum.newOrDropped++;
   }
 
   // Open radar offers for this set that this scan did not see: check whether they are gone.
@@ -181,55 +167,62 @@ async function scanOne(
     where: { setNumber: res.setNumber, origin: "AUTO", gone: false, status: { in: ["WATCHLIST", "TO_REVIEW"] }, OR: [{ lastSeenAt: null }, { lastSeenAt: { lt: scanStart } }] },
   });
   for (const it of open) {
-    if (seenFingerprints.has(it.fingerprint)) {
-      // Still listed but no longer passes the rules (price up, verdict down): keep, refresh seen time.
-      await prisma.scoutItem.update({ where: { id: it.id }, data: { lastSeenAt: new Date() } });
+    const now = seen.get(it.fingerprint);
+    if (now && now.availability !== "OUT_OF_STOCK") {
+      // Still for sale but no longer passes the rules: show today's price and verdict.
+      await saveOffer(res, { ...now, evaluation: { ...now.evaluation, verdict: "PASS", suggestedQty: 0, maxBudget: null, reasons: ["No longer passes the Radar rules", ...now.evaluation.reasons] } }, {});
+      await prisma.scoutItem.update({ where: { id: it.id }, data: { lastSeenAt: new Date(), lastSeenPrice: new Prisma.Decimal(now.askPrice.toFixed(2)) } });
+      continue;
+    }
+    if (now) {
+      await markGone(it, "sold out", sum);
       continue;
     }
     if (it.source === "BRICKLINK") {
-      // The BrickLink scan lists every lot; a missing lot was sold or removed.
-      if (useBrickLink && !res.brickLink.error) {
-        await prisma.scoutItem.update({ where: { id: it.id }, data: { gone: true, goneAt: new Date(), notes: appendNote(it.notes, "gone: lot no longer listed on BrickLink") } });
-        sum.goneMarked++;
-      }
+      // The scan lists every lot, so a missing one was sold or removed — unless
+      // BrickLink failed, or has more lots than it returns and this one may be among the rest.
+      const covered = res.brickLink.complete || Number(it.askPrice) < (res.brickLink.seenUpTo ?? 0);
+      if (useBrickLink && !res.brickLink.error && covered) await markGone(it, "lot no longer listed on BrickLink", sum);
       continue;
     }
     // Web: search results vary, so absence proves nothing — re-check the page itself.
-    if (!it.url || !useWeb) continue;
-    const v = await verifyPage(it.url, res.setNumber, { unlockerBudget: { remaining: Math.max(0, budget.unlocker) } });
+    if (!it.url) continue;
+    const anchor = Math.max(res.facts.rrp ?? 0, res.facts.currentValueNew ?? 0);
+    const v = await verifyPage(it.url, res.setNumber, {
+      ...priceBand(anchor),
+      setName: res.facts.name,
+      condition: it.condition === "USED" ? "USED" : "NEW",
+      country: it.country,
+      unlockerBudget: { remaining: Math.max(0, budget.unlocker) },
+    });
     if (v.viaUnlocker) {
       budget.unlocker--;
       sum.unlockerLoads++;
+      await addUsage({ unlockerLoads: 1 });
     }
-    const goneReason =
-      v.status === "REJECTED" && /no longer exists/.test(v.reason)
-        ? "page no longer exists"
-        : v.status === "VERIFIED" && v.product?.availability === "OUT_OF_STOCK"
-          ? "sold out"
-          : null;
-    if (goneReason) {
-      await prisma.scoutItem.update({ where: { id: it.id }, data: { gone: true, goneAt: new Date(), notes: appendNote(it.notes, `gone: ${goneReason}`) } });
-      sum.goneMarked++;
-    } else if (v.status === "VERIFIED" && v.product?.price) {
+    if (v.status === "REJECTED") await markGone(it, /no longer exists/.test(v.reason) ? "page no longer exists" : v.reason, sum);
+    else if (v.status === "VERIFIED" && v.product?.availability === "OUT_OF_STOCK") await markGone(it, "sold out", sum);
+    else if (v.status === "VERIFIED" && v.product?.price)
       await prisma.scoutItem.update({
         where: { id: it.id },
-        data: { lastSeenAt: new Date(), lastSeenPrice: new Prisma.Decimal(v.product.price.toFixed(2)) },
+        data: { lastSeenAt: new Date(), lastSeenPrice: new Prisma.Decimal(v.product.price.toFixed(2)), askPrice: new Prisma.Decimal(v.product.price.toFixed(2)) },
       });
-    }
   }
 
   const best = [...good].sort((a, b) => a.askPrice - b.askPrice)[0] ?? null;
   const hours = tierHours(tier, st);
+  // Nothing could be read at all: try again soon instead of waiting a full interval.
+  const failed = (!!res.brickLink.error || !useBrickLink) && res.web.pagesChecked === 0;
   await prisma.radarSet.update({
     where: { setNumber },
     data: {
       lastScanAt: new Date(),
-      nextScanAt: hours === null ? null : new Date(Date.now() + hours * HOUR),
+      nextScanAt: hours === null ? null : new Date(Date.now() + (failed ? Math.min(RETRY_MS, hours * HOUR) : hours * HOUR)),
       name: res.facts.name ?? undefined,
       imageUrl: res.facts.imageUrl ?? undefined,
       lastScanSummary: [
         `${res.offers.length} offers, ${good.length} pass the rules`,
-        useWeb ? `${res.web.pagesChecked} shop pages checked` : "web skipped (daily Brave budget)",
+        `${res.web.pagesChecked} shop pages checked${res.web.discovered ? "" : maySearch ? " (known shops)" : " (known shops; no search, daily Brave budget used)"}`,
         useBrickLink ? (res.brickLink.error ? `BrickLink: ${res.brickLink.error}` : `${res.brickLink.storesWithStock} BrickLink stores`) : "BrickLink skipped (daily unblocker budget)",
       ].join(" · "),
       bestPrice: best?.askPrice ?? null,
@@ -240,41 +233,68 @@ async function scanOne(
   });
 }
 
+async function markGone(it: { id: string; notes: string | null }, reason: string, sum: TickSummary) {
+  await prisma.scoutItem.update({ where: { id: it.id }, data: { gone: true, goneAt: new Date(), notes: appendNote(it.notes, `gone: ${reason}`) } });
+  sum.goneMarked++;
+}
+
 function appendNote(prev: string | null, note: string): string {
   const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
   return [prev, `${stamp} ${note}`].filter(Boolean).join("\n").slice(-2000);
 }
 
+type Item = Awaited<ReturnType<typeof prisma.scoutItem.findMany>>[number];
+
+const alertOf = (i: Item): AlertOffer => ({
+  setNumber: i.setNumber,
+  name: i.name,
+  seller: i.seller,
+  country: i.country,
+  source: i.source,
+  askPrice: Number(i.askPrice),
+  referencePrice: num(i.referencePrice),
+  discountPct: i.discountPct,
+  expectedProfit: num(i.expectedProfit),
+  verdict: i.verdict,
+  confidence: i.confidence,
+  url: i.url,
+  why: i.alertedPrice !== null && Number(i.askPrice) < Number(i.alertedPrice) ? "PRICE_DROP" : "NEW",
+  previousPrice: num(i.alertedPrice),
+});
+
+/**
+ * Sends the offers and marks them alerted — unless every channel failed: then
+ * they stay open and go out with the next run. Without any outside channel the
+ * review queue itself is the alert.
+ */
+async function alertItems(title: string, items: Item[]): Promise<{ sent: number; errors: string[] }> {
+  if (items.length === 0) return { sent: 0, errors: [] };
+  const r = await sendAlert(title, items.map(alertOf));
+  if (r.sent.length > 0 || r.errors.length === 0) {
+    const now = new Date();
+    for (const i of items) await prisma.scoutItem.update({ where: { id: i.id }, data: { alertedAt: now, alertedPrice: i.askPrice } });
+  }
+  return { sent: r.sent.length ? items.length : 0, errors: r.errors };
+}
+
+const OPEN = { origin: "AUTO", alertedAt: null, gone: false, status: { in: ["WATCHLIST", "TO_REVIEW"] } };
+
+/** BUY offers not alerted yet, including any whose alert failed before. */
+async function sendInstant(): Promise<{ sent: number; errors: string[] }> {
+  const items = await prisma.scoutItem.findMany({ where: { ...OPEN, verdict: "BUY" }, orderBy: { expectedProfit: "desc" }, take: 25 });
+  return alertItems(`LEGO Radar — ${items.length} BUY opportunit${items.length === 1 ? "y" : "ies"}`, items);
+}
+
 /** Daily digest of MAYBE offers not yet alerted. */
-async function maybeSendDigest(st: RadarSettingsRow, force = false): Promise<number> {
+async function maybeSendDigest(st: RadarSettingsRow, force = false): Promise<{ sent: number; errors: string[] }> {
   const now = new Date();
-  const alreadyToday = st.lastDigestAt && today(st.lastDigestAt) === today(now);
-  if (!force && (alreadyToday || brusselsHour(now) < st.digestHour)) return 0;
-  const items = await prisma.scoutItem.findMany({
-    where: { origin: "AUTO", alertedAt: null, gone: false, status: { in: ["WATCHLIST", "TO_REVIEW"] } },
-    orderBy: [{ discountPct: "desc" }],
-    take: 25,
-  });
-  await prisma.radarSettings.update({ where: { id: "default" }, data: { lastDigestAt: now } });
-  if (items.length === 0) return 0;
-  const offers: AlertOffer[] = items.map((i) => ({
-    setNumber: i.setNumber,
-    name: i.name,
-    seller: i.seller,
-    country: i.country,
-    source: i.source,
-    askPrice: Number(i.askPrice),
-    referencePrice: num(i.referencePrice),
-    discountPct: i.discountPct,
-    expectedProfit: num(i.expectedProfit),
-    verdict: i.verdict,
-    confidence: i.confidence,
-    url: i.url,
-    why: "NEW",
-  }));
-  const r = await sendAlert(`LEGO Radar — daily digest: ${offers.length} offer(s) to review`, offers);
-  for (const i of items) await prisma.scoutItem.update({ where: { id: i.id }, data: { alertedAt: now, alertedPrice: i.askPrice } });
-  return r.sent.length ? offers.length : 0;
+  const alreadyToday = st.lastDigestAt && brusselsDay(st.lastDigestAt) === brusselsDay(now);
+  if (!force && (alreadyToday || brusselsHour(now) < st.digestHour)) return { sent: 0, errors: [] };
+  const items = await prisma.scoutItem.findMany({ where: { ...OPEN, verdict: { not: "PASS" } }, orderBy: { discountPct: "desc" }, take: 25 });
+  const r = await alertItems(`LEGO Radar — daily digest: ${items.length} offer(s) to review`, items);
+  // A digest that could not be sent is tried again at the next run.
+  if (items.length === 0 || r.sent > 0 || r.errors.length === 0) await prisma.radarSettings.update({ where: { id: "default" }, data: { lastDigestAt: now } });
+  return r;
 }
 
 /**
@@ -303,12 +323,22 @@ export async function radarTick(
   if (trigger !== "MANUAL" && !st.enabled) return { ...sum, status: "SKIPPED", note: "radar is switched off" };
 
   const now = new Date();
+  // The lock's own end time says whose it is: a run only renews or frees the lock it still holds.
+  let lock = new Date(now.getTime() + LOCK_MS);
   const claimed = await prisma.radarSettings.updateMany({
     where: { id: "default", OR: [{ lockUntil: null }, { lockUntil: { lt: now } }] },
-    data: { lockUntil: new Date(now.getTime() + LOCK_MS) },
+    data: { lockUntil: lock },
   });
+  const renewLock = async (): Promise<boolean> => {
+    const next = new Date(Math.max(Date.now() + LOCK_MS, lock.getTime() + 1));
+    const r = await prisma.radarSettings.updateMany({ where: { id: "default", lockUntil: lock }, data: { lockUntil: next } });
+    if (r.count > 0) lock = next;
+    return r.count > 0;
+  };
   if (claimed.count === 0) return { ...sum, status: "SKIPPED", note: "another radar run is in progress" };
 
+  // We hold the lock, so a run still marked as running was cut off.
+  await prisma.radarRun.updateMany({ where: { status: "RUNNING" }, data: { status: "ERROR", finishedAt: now, error: "Interrupted (the server restarted)" } });
   const run = await prisma.radarRun.create({ data: { trigger } });
   sum.runId = run.id;
   try {
@@ -352,8 +382,11 @@ export async function radarTick(
     }
 
     // 3. Scan within budget.
-    const instant: AlertOffer[] = [];
     for (const d of due) {
+      if (!(await renewLock())) {
+        sum.note = "stopped: another run took over";
+        break;
+      }
       const countries = splitList(st.countries).length;
       const canWeb = budget.brave >= countries && countries > 0;
       const canBl = !unlockerEnabled() || budget.unlocker >= BRICKLINK_UNLOCKER_LOADS;
@@ -362,23 +395,20 @@ export async function radarTick(
         break;
       }
       try {
-        await scanOne(d.setNumber, d.tier as Tier, st, budget, sum, instant);
+        await scanOne(d.setNumber, d.tier as Tier, st, budget, sum);
       } catch (err) {
         sum.errors.push(`${d.setNumber}: ${err instanceof Error ? err.message : String(err)}`);
         // Do not retry a failing set every tick.
-        await prisma.radarSet.update({ where: { setNumber: d.setNumber }, data: { nextScanAt: new Date(Date.now() + 6 * HOUR), lastScanSummary: `error: ${String(err).slice(0, 200)}` } });
+        await prisma.radarSet.update({ where: { setNumber: d.setNumber }, data: { nextScanAt: new Date(Date.now() + RETRY_MS), lastScanSummary: `error: ${String(err).slice(0, 200)}` } });
       }
     }
 
     // 4. Alerts.
-    if (instant.length) {
-      const r = await sendAlert(`LEGO Radar — ${instant.length} BUY opportunit${instant.length === 1 ? "y" : "ies"}`, instant);
-      sum.alertsSent += r.sent.length ? instant.length : 0;
+    for (const r of [await sendInstant(), await maybeSendDigest(await getSettings())]) {
+      sum.alertsSent += r.sent;
       sum.errors.push(...r.errors);
     }
-    sum.alertsSent += await maybeSendDigest(await getSettings());
-
-    await addUsage({ braveQueries: sum.braveQueries, unlockerLoads: sum.unlockerLoads, setsScanned: sum.setsScanned, alerts: sum.alertsSent });
+    await addUsage({ alerts: sum.alertsSent });
     await prisma.radarRun.update({
       where: { id: run.id },
       data: {
@@ -401,12 +431,12 @@ export async function radarTick(
     sum.errors.push(msg);
     await prisma.radarRun.update({ where: { id: run.id }, data: { status: "ERROR", finishedAt: new Date(), error: msg.slice(0, 2000) } });
   } finally {
-    await prisma.radarSettings.update({ where: { id: "default" }, data: { lockUntil: null } });
+    await prisma.radarSettings.updateMany({ where: { id: "default", lockUntil: lock }, data: { lockUntil: null } });
   }
   return sum;
 }
 
 /** Sends the digest now (button), regardless of the hour. */
 export async function sendDigestNow(): Promise<number> {
-  return maybeSendDigest(await getSettings(), true);
+  return (await maybeSendDigest(await getSettings(), true)).sent;
 }

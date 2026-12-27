@@ -119,8 +119,8 @@ describe("web scan: every price proven on the live page (mocked network)", () =>
       ["sold.example", 279.99, "OUT_OF_STOCK", "PAGE"],
     ]);
     const why = Object.fromEntries(r.unverified.map((u) => [u.host, u.status]));
-    expect(why).toEqual({ "bol.com": "BLOCKED", "shop.example": "REJECTED", "gone.example": "REJECTED", "zero.example": "REJECTED" });
-    expect(r.pagesChecked).toBe(6); // the search listing and the price site were never treated as shops
+    expect(why).toEqual({ "bol.com": "BLOCKED", "shop.example": "REJECTED", "gone.example": "REJECTED", "zero.example": "REJECTED", "lego.com": "REJECTED" });
+    expect(r.pagesChecked).toBe(7); // the search listing and the price site were never treated as shops
   });
 
   it("blocked shops are re-loaded through the unblocker and proven with the same rules", async () => {

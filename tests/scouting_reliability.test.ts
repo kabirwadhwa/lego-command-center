@@ -220,6 +220,28 @@ it.each([
   expect(await get()).toMatchObject({ ok: false, status: 404, error: "page no longer exists" });
 });
 
+it("one slow shop does not hold up a search, and its page is there for the next one without a second load", async () => {
+  process.env.SCRAPER_API_KEY = "k";
+  let loads = 0;
+  let arrive: () => void = () => undefined;
+  const slow = new Promise<void>((r) => (arrive = r));
+  const html = page({ ld: product("LEGO 10335 Endurance", EUR("229.99")) });
+  const fetcher = (async (u: string) => {
+    if (!u.includes("brightdata")) return new Response("", { status: 403 });
+    loads++;
+    await slow;
+    return new Response(html);
+  }) as unknown as typeof fetch;
+  const check = (ms: number) => verifyPage("https://slow.nl/10335", "10335", { fetcher, country: "NL", answerBy: Date.now() + ms });
+  expect(await check(30)).toMatchObject({ status: "BLOCKED", reason: expect.stringMatching(/still loading/) });
+  arrive();
+  expect(await check(2000)).toMatchObject({ status: "VERIFIED", product: { price: 229.99 } });
+  expect(loads).toBe(1);
+  // Taken once: a later search reads the page again.
+  await check(2000);
+  expect(loads).toBe(2);
+});
+
 describe("BrickLink", () => {
   const lot = (o: object) => ({ idInv: 1, codeNew: "N", codeComplete: "S", n4Qty: 1, mInvSalePrice: "EUR 700.00", mDisplaySalePrice: "EUR 700.00", strSellerUsername: "a", strStorename: "A", strSellerCountryCode: "BE", ...o });
   const setup = (list: object[], o: { total?: number; returnCode?: number; itemNo?: string } = {}) => {

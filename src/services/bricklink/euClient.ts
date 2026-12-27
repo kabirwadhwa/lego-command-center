@@ -23,9 +23,9 @@ export function serverSeesEuPrices(): boolean {
   return /^europe/i.test(process.env.RAILWAY_REPLICA_REGION ?? "");
 }
 
-export function euBrickLinkClient(fetcher?: typeof fetch): BrickLinkDirectClient | null {
+export function euBrickLinkClient(fetcher?: typeof fetch, answerBy?: number): BrickLinkDirectClient | null {
   if (unlockerEnabled())
-    return new BrickLinkDirectClient({ defaultCurrency: "EUR", fetchImpl: unlockerFetch(BRICKLINK_VIEW_COUNTRY, fetcher) });
+    return new BrickLinkDirectClient({ defaultCurrency: "EUR", fetchImpl: unlockerFetch(BRICKLINK_VIEW_COUNTRY, fetcher, answerBy) });
   if (serverSeesEuPrices()) return new BrickLinkDirectClient({ defaultCurrency: "EUR", fetchImpl: fetcher });
   return null;
 }

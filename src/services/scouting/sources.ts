@@ -20,7 +20,7 @@
  */
 
 import { BrickLinkDirectClient } from "@/services/bricklink/bricklinkDirectClient";
-import { verifyPage, unlockerEnabled, Verification } from "./pageVerify";
+import { startVerify, unlockerEnabled, Verification } from "./pageVerify";
 import { euBrickLinkClient, NON_EU_PRICES_ERROR } from "@/services/bricklink/euClient";
 import { aiEnabled, aiVerifyOffer } from "./aiVerify";
 import { lotWarnings } from "./listingText";
@@ -109,6 +109,8 @@ export async function scanBrickLink(
     client?: BrickLinkDirectClient;
     fetcher?: typeof fetch;
     cache?: BrickLinkFactsCache;
+    /** See VerifyOptions.answerBy. */
+    answerBy?: number;
   } = {}
 ): Promise<BrickLinkScan> {
   let loads = 0;
@@ -116,7 +118,7 @@ export async function scanBrickLink(
     offers: [], soldNewAvg: null, soldNewUnits: 0, soldUsedAvg: null, storesWithStock: 0, skippedNonEur: 0, complete: false, loads, error,
   });
   // Seen as a buyer in Belgium, so prices include the seller's VAT exactly as the store shows them.
-  const client = opts.client ?? euBrickLinkClient(opts.fetcher);
+  const client = opts.client ?? euBrickLinkClient(opts.fetcher, opts.answerBy);
   if (!client) return failed(NON_EU_PRICES_ERROR);
   try {
     const cached = (await opts.cache?.get(setNumber).catch(() => null)) ?? null;
@@ -421,6 +423,8 @@ export async function scanWeb(
     knownPages?: KnownPage[];
     /** False = read only the known pages, no search. */
     discover?: boolean;
+    /** See VerifyOptions.answerBy. */
+    answerBy?: number;
   } = { countries: ["BE", "NL", "DE"] }
 ): Promise<WebScan> {
   const discover = opts.discover !== false;
@@ -472,9 +476,10 @@ export async function scanWeb(
 
   // 2. Prove every candidate on its live page.
   const budget = { remaining: Math.min(unlockerCap(), opts.unlockerMax ?? Infinity) };
-  const checks = await mapLimit(list, 8, async (c) => ({
+  // Eight at a time from our own server; the blocked ones wait on Bright Data all together.
+  const started = await mapLimit(list, 8, async (c) => ({
     c,
-    v: await verifyPage(c.url, base, {
+    run: await startVerify(c.url, base, {
       ean: opts.ean,
       minPrice: opts.minPrice,
       maxPrice: opts.maxPrice,
@@ -484,8 +489,10 @@ export async function scanWeb(
       fetcher: opts.fetcher,
       country: shopCountry(c.url, c.country),
       unlockerBudget: budget,
+      answerBy: opts.answerBy,
     }),
   }));
+  const checks = await Promise.all(started.map(async ({ c, run }) => ({ c, v: await run.result })));
   const unlockerUsed = checks.filter((x) => x.v.viaUnlocker).length;
 
   const unverified: Unverified[] = [];

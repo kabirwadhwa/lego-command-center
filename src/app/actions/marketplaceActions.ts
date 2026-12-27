@@ -416,6 +416,18 @@ export async function resolveUnmatchedSkuAction(
   }
 }
 
+/** Closes a stock alert a person has looked at. It comes back only if the numbers change. */
+export async function closeStockAlertAction(alertId: string) {
+  await checkRole([UserRole.ADMIN, UserRole.FAMILY_SELLER]);
+  const done = await prisma.alert.updateMany({
+    where: { id: alertId, type: "RECONCILIATION_DISCREPANCY", resolved: false },
+    data: { resolved: true, resolvedAt: new Date() },
+  });
+  revalidatePath("/alerts");
+  revalidatePath("/");
+  return done.count ? { success: true as const } : { success: false as const, error: "This alert was already closed." };
+}
+
 /**
  * Retries a failed or pending synchronization job manually.
  */

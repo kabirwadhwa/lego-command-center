@@ -1,109 +1,49 @@
 import { NextResponse } from "next/server";
-import crypto from "crypto";
 import prisma from "@/lib/prisma";
-import { MarketplaceType, EventStatus } from "@prisma/client";
-import { MarketplaceEventProcessor } from "@/services/marketplace/eventProcessor";
+import { EventStatus, MarketplaceType } from "@prisma/client";
+import { processShopifyEvent, signatureMatches, webhookSecrets } from "@/services/marketplace/shopifyLive";
 
+/** Shopify calls this when an order, product or stock level changes. It must answer within 5 seconds. */
 export async function POST(request: Request) {
-  const hmacHeader = request.headers.get("x-shopify-hmac-sha256");
-  const topicHeader = request.headers.get("x-shopify-topic") || "orders/create";
-  const webhookIdHeader = request.headers.get("x-shopify-webhook-id");
-
-  if (!webhookIdHeader) {
-    return new NextResponse("Missing Webhook ID header", { status: 400 });
-  }
-
-  // 1. Fetch Shopify credentials to retrieve the webhook secret
-  const shopify = await prisma.marketplace.findUnique({
-    where: { id: MarketplaceType.SHOPIFY },
-  });
-
-  let webhookSecret = process.env.SHOPIFY_WEBHOOK_SECRET || "";
-
-  if (shopify?.credentialsJson) {
-    try {
-      const creds = JSON.parse(shopify.credentialsJson);
-      if (creds.webhookSecret) {
-        webhookSecret = creds.webhookSecret;
-      }
-    } catch {
-      // Ignore parse errors
-    }
-  }
+  const webhookId = request.headers.get("x-shopify-webhook-id");
+  const topic = request.headers.get("x-shopify-topic");
+  if (!webhookId || !topic) return new NextResponse("Missing Shopify headers", { status: 400 });
 
   const rawBody = await request.text();
-
-  // 2. Validate HMAC signature
-  // Production rule: ALWAYS verify signature. In demo mode, skip ONLY if no secret is configured.
-  const isDemo = shopify?.mode === "DEMO";
-  const shouldVerify = !isDemo || !!webhookSecret;
-
-  if (shouldVerify) {
-    if (!hmacHeader || !webhookSecret) {
-      return new NextResponse("Unauthorized: Missing signature credentials", { status: 401 });
-    }
-
-    const computedHmac = crypto
-      .createHmac("sha256", webhookSecret)
-      .update(rawBody, "utf8")
-      .digest("base64");
-
-    const computedBuf = Buffer.from(computedHmac, "utf8");
-    const headerBuf = Buffer.from(hmacHeader, "utf8");
-
-    if (
-      computedBuf.length !== headerBuf.length ||
-      !crypto.timingSafeEqual(computedBuf, headerBuf)
-    ) {
-      return new NextResponse("Unauthorized: Invalid signature", { status: 401 });
-    }
+  if (!signatureMatches(rawBody, request.headers.get("x-shopify-hmac-sha256"), await webhookSecrets())) {
+    return new NextResponse("Unauthorized: Invalid signature", { status: 401 });
   }
 
-  // 3. Persist the event to enforce event-level idempotency
+  let ids: Record<string, unknown>;
   try {
-    const existingEvent = await prisma.marketplaceEvent.findUnique({
-      where: {
-        marketplaceId_externalEventId: {
-          marketplaceId: MarketplaceType.SHOPIFY,
-          externalEventId: webhookIdHeader,
-        },
-      },
-    });
-
-    if (existingEvent) {
-      return NextResponse.json({ success: true, duplicated: true, message: "Duplicate event ignored." });
-    }
-
-    let externalOrderId: string | null = null;
-    try {
-      const parsed = JSON.parse(rawBody);
-      if (parsed.id) {
-        externalOrderId = String(parsed.id);
-      }
-    } catch {
-      // Ignore JSON parse errors for non-JSON payloads
-    }
-
-    const event = await prisma.marketplaceEvent.create({
-      data: {
-        marketplaceId: MarketplaceType.SHOPIFY,
-        externalEventId: webhookIdHeader,
-        eventType: topicHeader,
-        externalOrderId,
-        processingStatus: EventStatus.PENDING,
-        payload: rawBody,
-      },
-    });
-
-    const procResult = await MarketplaceEventProcessor.processEvent(event.id);
-
-    if (!procResult.success) {
-      return NextResponse.json({ success: true, processed: false, error: procResult.error, eventId: event.id });
-    }
-
-    return NextResponse.json({ success: true, processed: true, eventId: event.id });
-  } catch (err) {
-    console.error("Shopify webhook processing error:", err);
-    return new NextResponse("Internal Server Error", { status: 500 });
+    const body = JSON.parse(rawBody);
+    // Only the ids are kept: whatever else Shopify sends could hold customer details.
+    ids = { id: body.id, admin_graphql_api_id: body.admin_graphql_api_id, inventory_item_id: body.inventory_item_id };
+  } catch {
+    return new NextResponse("Invalid JSON", { status: 400 });
   }
+
+  const event = await prisma.marketplaceEvent.createMany({
+    data: [
+      {
+        id: crypto.randomUUID(),
+        marketplaceId: MarketplaceType.SHOPIFY,
+        externalEventId: webhookId,
+        eventType: topic,
+        externalOrderId: topic.startsWith("orders/") && ids.id ? String(ids.id) : null,
+        processingStatus: EventStatus.PENDING,
+        payload: JSON.stringify(ids),
+      },
+    ],
+    skipDuplicates: true,
+  });
+  if (event.count === 0) return NextResponse.json({ success: true, duplicated: true });
+
+  const stored = await prisma.marketplaceEvent.findUniqueOrThrow({
+    where: { marketplaceId_externalEventId: { marketplaceId: MarketplaceType.SHOPIFY, externalEventId: webhookId } },
+    select: { id: true },
+  });
+  // Answer first; reading Shopify can take longer than it waits.
+  void processShopifyEvent(stored.id);
+  return NextResponse.json({ success: true, eventId: stored.id });
 }

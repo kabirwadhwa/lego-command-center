@@ -34,7 +34,7 @@ export default function ShopifyStoreClient(props: {
   lastSyncAt: string | null;
   lastStatus: string | null;
   summary: ShopifySyncSummary | null;
-  syncingInBackground: boolean;
+  webhookStatus: string | null;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -94,11 +94,18 @@ export default function ShopifyStoreClient(props: {
       <section className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-800 bg-slate-900/50 p-5">
         <div className="text-xs text-slate-400">
           <p>
-            Last sync:{" "}
+            Last full check:{" "}
             <span className="text-slate-200">{props.lastSyncAt ? new Date(props.lastSyncAt).toLocaleString("en-GB") : "never"}</span>
             {props.lastStatus && props.lastStatus !== "OK" && <span className="ml-2 text-red-400">{props.lastStatus}</span>}
           </p>
-          {props.syncingInBackground && <p className="mt-1 text-amber-300">A sync is running in the background — refresh in a minute.</p>}
+          <p className="mt-1">
+            {props.webhookStatus === "OK"
+              ? "Shopify reports every change to the tool right away. The whole store is checked every 15 minutes."
+              : "New orders are checked every minute, the whole store every 15 minutes."}
+          </p>
+          {props.webhookStatus && props.webhookStatus !== "OK" && (
+            <p className="mt-1 max-w-xl text-amber-300">Shopify does not report every change right away: {props.webhookStatus}</p>
+          )}
           {props.summary?.note && <p className="mt-1 text-slate-500">{props.summary.note}</p>}
         </div>
         <div className="ml-auto flex gap-2">

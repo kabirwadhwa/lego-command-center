@@ -28,7 +28,8 @@ export default async function SheetSyncPage() {
         </Link>
         <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-2">Google Sheet sync</h1>
         <p className="text-slate-500 text-xs mt-1.5 font-medium">
-          Keeps the tool&apos;s stock in line with the &quot;Collection &amp; Inventory – Mastersheet&quot; until Shopify is connected and the team works in the tool.
+          Keeps the tool&apos;s stock in line with the &quot;Collection &amp; Inventory – Mastersheet&quot;. A set that changed on Shopify after the
+          sheet&apos;s number last moved keeps the Shopify change.
         </p>
         <div className="mt-4">
           <StockTabs />

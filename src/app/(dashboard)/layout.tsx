@@ -7,6 +7,7 @@ import prisma from "@/lib/prisma";
 import TransferModal from "@/components/TransferModal";
 import AdjustModal from "@/components/AdjustModal";
 import SellModal from "@/components/SellModal";
+import LiveRefresh from "@/components/LiveRefresh";
 import { Prisma, InventoryAccount } from "@prisma/client";
 
 type VariantWithProduct = Prisma.ProductVariantGetPayload<{ include: { product: true } }>;
@@ -46,6 +47,7 @@ export default async function DashboardLayout({
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 transition-colors duration-200">
+      <LiveRefresh />
       {/* Sidebar Navigation */}
       <Sidebar userRole={user.role} />
 

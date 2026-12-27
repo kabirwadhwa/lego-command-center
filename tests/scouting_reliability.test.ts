@@ -177,7 +177,7 @@ describe("loading a page", () => {
     const flaky = await run(() => new Response("busy", { status: 502, headers: { "x-brd-error": "try again" } }), () => new Response("<html>ok</html>"));
     expect(flaky).toMatchObject({ n: 2, r: { ok: true } });
     const refused = await run(() => new Response("Customer not found", { status: 401 }));
-    expect(refused.n).toBe(1);
+    expect(refused.n).toBe(2); // Web Unlocker, then the Fetch API; neither is repeated
     expect(refused.r.error).toMatch(/401: Customer not found/);
     const gone = await run(() => new Response("", { status: 404 }));
     expect(gone).toMatchObject({ n: 1, r: { ok: false, error: "page no longer exists" } });
@@ -191,6 +191,29 @@ it("stops asking Bright Data in a scan once it refuses the key", async () => {
   const v = await verifyPage("https://shop.nl/x", "10294", { fetcher, unlockerBudget });
   expect(v).toMatchObject({ status: "BLOCKED", reason: expect.stringMatching(/check SCRAPER_API_KEY/) });
   expect(unlockerBudget.remaining).toBe(0);
+});
+
+it("an account without a Web Unlocker is served by the Fetch API, also when the answer comes later", async () => {
+  jest.resetModules();
+  process.env.SCRAPER_API_KEY = "k";
+  const { fetchViaUnlocker: load } = await import("@/services/scouting/pageVerify");
+  const calls: string[] = [];
+  let answer: () => Response = () => Response.json([{ page_html: '{"returnCode":0}' }]);
+  const fetcher = (async (u: string, init?: RequestInit) => {
+    calls.push(u.replace("https://api.brightdata.com", "").split("?")[0]);
+    if (u.endsWith("/request")) return new Response("Customer not found", { status: 401 });
+    if (u.includes("/snapshot/s_1")) return Response.json([{ page_html: "<html>late</html>" }]);
+    expect(JSON.parse(String(init?.body))).toEqual({ input: [{ url: "https://x.nl/a", country: "BE" }] });
+    return answer();
+  }) as unknown as typeof fetch;
+  const get = () => load("https://x.nl/a", { country: "be", fetcher });
+  expect(await get()).toMatchObject({ ok: true, html: '{"returnCode":0}' });
+  answer = () => Response.json({ snapshot_id: "s_1" }, { status: 202, headers: { "retry-after": "0.01" } });
+  expect(await get()).toMatchObject({ ok: true, html: "<html>late</html>" });
+  // The refused Web Unlocker is not asked again.
+  expect(calls).toEqual(["/request", "/datasets/v3/scrape", "/datasets/v3/scrape", "/datasets/v3/snapshot/s_1"]);
+  answer = () => Response.json([{ error_code: "dead_page", error: "Page not found" }]);
+  expect(await get()).toMatchObject({ ok: false, status: 404, error: "page no longer exists" });
 });
 
 describe("BrickLink", () => {

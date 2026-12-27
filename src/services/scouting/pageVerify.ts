@@ -424,22 +424,90 @@ export interface UnlockerResult {
   error: string | null;
 }
 
+/** Bright Data's Fetch API: the same unblocking, without a Web Unlocker zone or a payment method. */
+const FETCH_API = "https://api.brightdata.com/datasets/v3";
+const FETCH_API_DATASET = "gd_m6gjtfmeh43we6cqc";
+const FETCH_API_MAX_MS = 150_000;
+/** Until when to go straight to the Fetch API, because the account has no usable Web Unlocker. */
+let useFetchApiUntil = 0;
+
+/** The account has no Web Unlocker: no zone with this name, or no access to the product. */
+const noUnlocker = (r: UnlockerResult) => !r.ok && (r.status === 401 || /\bzone\b.*not found|customer not found/i.test(r.error ?? ""));
+
 /**
- * Loads a page through Bright Data Web Unlocker (residential IPs, real browser
- * fingerprint, CAPTCHA handling). Returns the raw HTML of the shop page.
- * Docs: POST https://api.brightdata.com/request {zone, url, format:"raw"}.
- * A shop's own 4xx/5xx arrives as is, or as 200 with x-brd-status-code; without
- * an x-brd-error header the answer is the shop's. A quick temporary failure is
- * tried once more.
+ * Loads a page through Bright Data (residential IPs, real browser fingerprint,
+ * CAPTCHA handling). Returns the page's raw HTML. Uses the Web Unlocker zone;
+ * an account without one is served by the slower Fetch API.
+ * A quick temporary failure is tried once more.
  */
 export async function fetchViaUnlocker(url: string, opts: { country?: string | null; fetcher?: typeof fetch } = {}): Promise<UnlockerResult> {
-  const started = Date.now();
-  const first = await unlockerRequest(url, opts);
-  const temporary = !first.ok && (first.status === 0 || first.status === 429 || first.status >= 500);
-  if (!temporary || Date.now() - started > 25_000) return first;
-  return unlockerRequest(url, opts);
+  if (Date.now() < useFetchApiUntil) return withRetry(() => fetchApiRequest(url, opts));
+  const r = await withRetry(() => unlockerRequest(url, opts));
+  if (!noUnlocker(r)) return r;
+  const viaFetchApi = await withRetry(() => fetchApiRequest(url, opts));
+  if (viaFetchApi.ok) useFetchApiUntil = Date.now() + 3600 * 1000;
+  // Refused as well: the account or key is the problem, and the first answer says so best.
+  return [400, 401, 402, 403].includes(viaFetchApi.status) ? r : viaFetchApi;
 }
 
+async function withRetry(request: () => Promise<UnlockerResult>): Promise<UnlockerResult> {
+  const started = Date.now();
+  const first = await request();
+  const temporary = !first.ok && (first.status === 0 || first.status === 429 || first.status >= 500);
+  if (!temporary || Date.now() - started > 25_000) return first;
+  if (first.status === 429) await new Promise((r) => setTimeout(r, 3000));
+  return request();
+}
+
+/**
+ * Docs: POST /datasets/v3/scrape answers with the records, or after a minute
+ * with 202 and a snapshot_id to collect them later.
+ */
+async function fetchApiRequest(url: string, opts: { country?: string | null; fetcher?: typeof fetch }): Promise<UnlockerResult> {
+  const fail = (status: number, error: string): UnlockerResult => ({ ok: false, status, html: "", error });
+  const key = process.env.SCRAPER_API_KEY?.trim();
+  if (!key) return fail(0, "SCRAPER_API_KEY not set");
+  const doFetch = opts.fetcher ?? fetch;
+  const headers = { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+  const deadline = Date.now() + FETCH_API_MAX_MS;
+  try {
+    let res = await doFetch(`${FETCH_API}/scrape?dataset_id=${FETCH_API_DATASET}&format=json&include_errors=true`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ input: [{ url, ...(opts.country ? { country: opts.country.toUpperCase() } : {}) }] }),
+      signal: AbortSignal.timeout(75_000),
+    });
+    let snapshot: string | null = null;
+    while (res.status === 202) {
+      const waiting = await res.json().catch(() => null);
+      snapshot = snapshot ?? (typeof waiting?.snapshot_id === "string" ? waiting.snapshot_id : null);
+      if (!snapshot || Date.now() > deadline) return fail(0, "Bright Data did not answer in time");
+      const wait = Number(res.headers.get("retry-after"));
+      await new Promise((r) => setTimeout(r, Math.min(10, wait > 0 ? wait : 5) * 1000));
+      res = await doFetch(`${FETCH_API}/snapshot/${encodeURIComponent(snapshot)}?format=json`, { headers, signal: AbortSignal.timeout(30_000) });
+    }
+    const text = await res.text();
+    if (!res.ok) {
+      const detail = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+      return fail(res.status, `Bright Data HTTP ${res.status}${detail ? `: ${detail}` : ""}${res.status === 401 ? " — check SCRAPER_API_KEY" : ""}`);
+    }
+    const parsed: unknown = JSON.parse(text);
+    const record = (Array.isArray(parsed) ? parsed[0] : parsed) as { page_html?: unknown; error?: unknown; error_code?: unknown } | undefined;
+    if (typeof record?.page_html === "string" && record.page_html) return { ok: true, status: 200, html: record.page_html.slice(0, 2_500_000), error: null };
+    const why = [record?.error_code, record?.error].filter((x) => typeof x === "string").join(": ");
+    if (/dead_page|\b404\b|\b410\b/i.test(why)) return fail(404, "page no longer exists");
+    return fail(502, `Bright Data could not load the page${why ? ` (${why.slice(0, 100)})` : ""}`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return fail(0, /timeout|abort/i.test(msg) ? "Bright Data did not answer in time" : `Bright Data: ${msg.slice(0, 80)}`);
+  }
+}
+
+/**
+ * Docs: POST https://api.brightdata.com/request {zone, url, format:"raw"}.
+ * A shop's own 4xx/5xx arrives as is, or as 200 with x-brd-status-code; without
+ * an x-brd-error header the answer is the shop's.
+ */
 async function unlockerRequest(url: string, opts: { country?: string | null; fetcher?: typeof fetch }): Promise<UnlockerResult> {
   const key = process.env.SCRAPER_API_KEY?.trim();
   if (!key) return { ok: false, status: 0, html: "", error: "SCRAPER_API_KEY not set" };

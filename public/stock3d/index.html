@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="app.css">
 </head><body>
 <main id="app">
-  <header id="barra"><img src="logo.png" alt="Brickworld"><h1>Stock</h1><div id="arriba"><select id="idioma" aria-label="Taal / Idioma / Language"><option value="nl">NL</option><option value="es">ES</option><option value="en">EN</option></select></div></header>
+  <header id="barra"><img src="logo.png" alt="Brickworld"><h1>Stock</h1><div id="arriba"><button id="yo" type="button" hidden></button><select id="idioma" aria-label="Taal / Idioma / Language"><option value="nl">NL</option><option value="es">ES</option><option value="en">EN</option></select></div></header>
   <section id="escena">
     <canvas id="lienzo"></canvas><div id="pins"></div>
     <p id="pista"></p>
@@ -15,20 +15,24 @@
       <div id="plantas" role="group"></div>
       <label id="lsep"><span id="septxt"></span><input id="separar" type="range" min="0" max="100" value="50"></label>
       <button id="corte" type="button" aria-pressed="true"></button>
+      <button id="gentes" type="button"></button>
       <button id="inicio" type="button"></button>
     </div>
   </section>
   <aside id="panel">
-    <div id="modo" hidden><span id="modot"></span></div>
+    <div id="modo" hidden><span id="modot"></span><button id="modob" type="button"></button></div>
     <nav id="tabs" role="tablist"></nav>
     <div id="cuerpo" tabindex="-1"></div>
   </aside>
 </main>
+<div id="quien" role="dialog" aria-modal="true" aria-labelledby="qt" hidden></div>
 <div id="toast" role="status" hidden></div>
 <script src="vendor/three.min.js"></script>
 <script src="vendor/OrbitControls.js"></script>
 <script src="textos.js"></script>
+<script src="figuras.js"></script>
 <script src="escena.js"></script>
 <script src="datos.js"></script>
+<script src="fotos.js"></script>
 <script src="app.js"></script>
 </body></html>

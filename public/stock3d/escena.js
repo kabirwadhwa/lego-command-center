@@ -6,7 +6,7 @@ const EST={Fixed:0x9cc9e6,Temporary:0xffcd00,Exceptional:0xda1e28};
 // colores de ladrillo; el azul se reserva para lo seleccionado
 const LAD=['#da1e28','#ffcd00','#2b2b2b','#2b8a4b','#f4f1e8','#f08a24','#8a5a3c','#a5c53b','#5b6470','#d98cb3','#7a57a5','#e3c48f'].map(c=>new T.Color(c));
 const st={planta:-1,sep:0,dest:.5,corte:true,loc:null,prod:null};
-let ren,cam,ctl,esc,C,F=[],L={},sucio=1,tw=null,si=0,sa,sb,alPintar=()=>{},alPulsar=()=>{},cont=()=>[];
+let tf=0,ren,cam,ctl,esc,C,F=[],L={},sucio=1,tw=null,si=0,sa,sb,alPintar=()=>{},alPulsar=()=>{},cont=()=>[];
 const alto=f=>f*(ALTO+st.sep*5);
 
 function prisma(P,N,x1,z1,x2,z2,g,y0,h1,h2){ // muro con remate recto o inclinado
@@ -91,24 +91,39 @@ function montar(casa){
   const pi=lote();for(const x of[a+.05,c-.05])for(const k of[[[x,0,b],[x,0,d],[x,.4,d]],[[x,0,b],[x,.4,d],[x,.4,b]],[[x,.4,b],[x,.4,d],[x,yr-.03,zm]]])for(const q of k){pi.P.push(...q);pi.N.push(x<0?-1:1,0,0)}
   F[2].cub=new T.Group();F[2].cub.add(malla(te,0xd2342f,1,null,.4),malla(pi,0xf3efe6));F[2].g.add(F[2].cub);
   const tg=lote();caj(tg,G[0]-.1,G[1]-.1,a,G[3]+.1,ALTO-.2,ALTO);F[0].cub=malla(tg,0x8f8878,1,null,.4);F[0].g.add(F[0].cub);
-  aplicar();
+  FIGURAS.monta(C,F.map(o=>o.g));aplicar();
 }
 const semilla=s=>{let h=7;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return Math.abs(h)};
 const colorDe=p=>LAD[semilla(p)%LAD.length];
+// cada caja lleva la foto de su set delante y arriba, con el borde de su color. Las fotos salen de fotos.js (25 por fila)
+let arte=()=>-1,atlas=null,FILAS=1;const uAtlas={value:null},uFilas={value:1};
+function fotos(lienzo,filas){if(!atlas||FILAS!==filas){atlas?.dispose();atlas=new T.CanvasTexture(lienzo);atlas.minFilter=T.LinearMipmapLinearFilter;atlas.anisotropy=Math.min(8,ren.capabilities.getMaxAnisotropy())}atlas.needsUpdate=true;uAtlas.value=atlas;uFilas.value=FILAS=filas;cajas()}
+function materialCaja(){
+  const m=new T.MeshLambertMaterial({color:0xffffff});if(!atlas)return m;
+  m.onBeforeCompile=s=>{s.uniforms.uAtlas=uAtlas;s.uniforms.uFilas=uFilas;
+    s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 aArte;attribute float aCara;varying vec2 vU;varying vec2 vC;varying float vA;').replace('#include <begin_vertex>','#include <begin_vertex>\nvU=uv;vC=vec2(aArte.x,aCara>1.5?aArte.z:aArte.y);vA=aCara;');
+    s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D uAtlas;uniform float uFilas;varying vec2 vU;varying vec2 vC;varying float vA;').replace('#include <color_fragment>',`#include <color_fragment>
+if(vA>.5&&vC.x>-.5){vec2 e=min(vU,1.-vU);vec2 b=vC.y>1.?vec2(.07/vC.y,.07):vec2(.07,.07*vC.y);
+ if(e.x>b.x&&e.y>b.y){vec2 q=(vU-.5)*(vC.y>1.?vec2(vC.y,1.):vec2(1.,1./vC.y))*1.12+.5;vec3 c=vec3(1.);
+  float i=floor(vC.x+.5);vec2 k=vec2(mod(i,25.),floor(i/25.));vec2 z=clamp(q,.03,.97);vec3 f=texture2D(uAtlas,vec2((k.x+z.x)/25.,1.-(k.y+1.-z.y)/uFilas)).rgb;
+  if(q.x>0.&&q.x<1.&&q.y>0.&&q.y<1.)c=f;diffuseColor.rgb=c;}}`)};
+  return m;
+}
 // una caja por unidad guardada, hasta llenar el hueco dibujado
 function cajas(){
-  const g=new T.BoxGeometry(1,1,1),o=new T.Object3D(),gris=new T.Color(0xbdbdb8),nar=new T.Color(NAR);
+  const g=new T.BoxGeometry(1,1,1);g.setAttribute('aCara',new T.Float32BufferAttribute([0,0,2,0,1,1].flatMap(v=>[v,v,v,v]),1)); // caras: x+ x- arriba abajo delante detrás
+  const o=new T.Object3D(),gris=new T.Color(0xbdbdb8),nar=new T.Color(NAR);
   F.forEach((q,f)=>{
     if(q.box){q.g.remove(q.box);q.box.material.dispose();q.box.geometry.dispose();q.box=null}
     const it=[];for(const id in L){const k=L[id];if(k.l.f!==f)continue;let i=0;for(const[p,n]of cont(id))for(let j=0;j<n&&i<k.cab;j++,i++)it.push([k,i,p])}
     if(!it.length)return;
-    const m=new T.InstancedMesh(g.clone(),new T.MeshLambertMaterial({color:0xffffff}),it.length);
+    const m=new T.InstancedMesh(g.clone(),materialCaja(),it.length),ar=new Float32Array(it.length*3);
     it.forEach(([k,i,p],n)=>{
       const[x1,z1,x2,z2]=k.l.r,cx=(x2-x1)/k.nx,cz=(z2-z1)/k.nz,pl=k.nx*k.nz,y=k.m.y[Math.floor(i/pl)],r=i%pl,h=k.m.h*(.72+(semilla(p)%5)*.06);
-      o.position.set(x1+cx*(r%k.nx+.5),y+h/2,z1+cz*(Math.floor(r/k.nx)+.5));o.scale.set(Math.min(cx*.9,.46),h,Math.min(cz*.88,.4));o.updateMatrix();m.setMatrixAt(n,o.matrix);
+      o.position.set(x1+cx*(r%k.nx+.5),y+h/2,z1+cz*(Math.floor(r/k.nx)+.5));o.scale.set(Math.min(cx*.9,.46),h,Math.min(cz*.88,.4));o.updateMatrix();m.setMatrixAt(n,o.matrix);ar[n*3]=st.prod&&p!==st.prod?-1:arte(p);ar[n*3+1]=o.scale.x/o.scale.y;ar[n*3+2]=o.scale.x/o.scale.z;
       m.setColorAt(n,st.prod?(p===st.prod?nar:gris):colorDe(p));
     });
-    m.userData.f=f;q.box=m;q.g.add(m);
+    m.geometry.setAttribute('aArte',new T.InstancedBufferAttribute(ar,3));m.userData.f=f;q.box=m;q.g.add(m);
   });
   sucio=1;
 }
@@ -136,12 +151,15 @@ function bucle(t){
   requestAnimationFrame(bucle);
   if(si){const k=lim((t-si)/800);st.sep=sa+(sb-sa)*ease(k);if(k>=1)si=0;aplicar();$('separar').value=st.sep*100}
   if(tw){const k=ease(lim((t-tw.i)/800));ctl.target.lerpVectors(tw.a.t,tw.b.t,k);cam.position.lerpVectors(tw.a.c,tw.b.c,k);sucio=1;if(k>=1)tw=null}
-  ctl.update();if(!sucio||!F.length)return;sucio=0;ren.render(esc,cam);alPintar();
+  ctl.update();if(!F.length)return;
+  // las figuras se mueven a unos 30 fotogramas; las etiquetas solo se recolocan si cambia la vista
+  let anda=false;if(t-tf>32){anda=!document.hidden&&FIGURAS.paso((t-tf)/1000);tf=t}
+  if(!sucio&&!anda)return;const et=sucio;sucio=0;ren.render(esc,cam);if(et)alPintar();
 }
 function pantalla(v){const p=v.clone().project(cam);return{x:(p.x+1)/2*caja.clientWidth,y:(1-p.y)/2*caja.clientHeight,ok:p.z<1}}
 function pulsar(e){
   const b=lz.getBoundingClientRect(),rc=new T.Raycaster();rc.setFromCamera(new T.Vector2((e.clientX-b.left)/b.width*2-1,1-(e.clientY-b.top)/b.height*2),cam);
   const h=rc.intersectObjects(F.filter(o=>o.g.visible).flatMap(o=>o.hits),false)[0];if(h)alPulsar(h.object.userData.id);
 }
-return{init,montar,cajas,aplicar,encuadrar,irA,separar,pos,pantalla,st,colorDe,get locs(){return L},contenido:f=>cont=f,onPintar:f=>alPintar=f,onPulsar:f=>alPulsar=f,toca:()=>sucio=1};
+return{fotos,arte:f=>arte=f,init,montar,cajas,aplicar,encuadrar,irA,separar,pos,pantalla,st,colorDe,get locs(){return L},contenido:f=>cont=f,onPintar:f=>alPintar=f,onPulsar:f=>alPulsar=f,toca:()=>sucio=1};
 })();

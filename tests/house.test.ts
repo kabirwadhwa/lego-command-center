@@ -2,12 +2,14 @@ import { prisma, pool } from "@/lib/prisma";
 import { InventoryService } from "@/services/inventoryService";
 import { InventoryTransactionType } from "@prisma/client";
 import {
-  countPlace, createItem, getHouseCatalog, getHouseState, identifyBarcode, importHousePlan, moveBoxes, parseHousePlan, startCount, undoMove, updatePlace,
+  cancelReservation, countPlace, createItem, doWork, getHouseCatalog, getHouseState, identifyBarcode, importHousePlan, parseHousePlan, reserveBoxes,
+  setPerson, setPresence, startCount, undoMove, updatePlace, type WorkLine, type WorkType,
 } from "@/services/houseService";
 
 const actor = { actorId: "SYSTEM", actorName: "House Test" };
 const SET = "88871";
 const EAN = "5702099988711";
+const BADGE = 19;
 const A = "9-HOUSE-T01";
 const B = "9-HOUSE-T02";
 const loc = (id: string) => ({ id, f: 0, room: "Test room", tipo: "Rack", est: "Fixed", desc: "Test rack", nota: "", r: [0, 0, 1, 1], ver: 0 });
@@ -29,6 +31,7 @@ describe("3D house", () => {
     await prisma.unknownBoxCount.deleteMany({ where: { location: { name: { in: [A, B] } } } });
     await prisma.stockLocation.deleteMany({ where: { name: { in: [A, B] } } });
     await prisma.housePlan.deleteMany();
+    await prisma.housePerson.deleteMany({ where: { id: BADGE } });
   }
   const adjust = (quantityChange: number) =>
     InventoryService.adjustStock({
@@ -36,6 +39,9 @@ describe("3D house", () => {
     });
   const placed = async () =>
     Object.fromEntries((await getHouseState()).stock.filter(([l]) => l === A || l === B).map(([l, p, n]) => [`${l} ${p === item ? "set" : p}`, n]));
+  let key = 0;
+  const work = (type: WorkType, lines: Partial<WorkLine>[], more: object = {}) =>
+    doWork({ ...actor, id: `test-key-${++key}-${Date.now()}`, type, lines: lines.map((l) => ({ item, from: null, to: null, quantity: 1, ...l })), ...more });
   const count = (location: string, items: [string, number][], whole = true) => countPlace({ ...actor, location, items, whole });
 
   beforeEach(async () => {
@@ -62,11 +68,10 @@ describe("3D house", () => {
   });
 
   test("store, move, take out and undo change places, never stock", async () => {
-    await expect(moveBoxes({ ...actor, item, from: null, to: A, quantity: 1 })).rejects.toMatchObject({ code: "NO_UNPLACED_STOCK" });
     await adjust(3);
-    await moveBoxes({ ...actor, item, from: null, to: A, quantity: 3 });
-    await moveBoxes({ ...actor, item, from: A, to: B, quantity: 1 });
-    await moveBoxes({ ...actor, item, from: A, to: null, quantity: 1 });
+    await work("STORE", [{ to: A, quantity: 3 }]);
+    await work("MOVE", [{ from: A, to: B }]);
+    await work("TAKE_OUT", [{ from: A }]);
     expect(await placed()).toEqual({ [`${A} set`]: 1, [`${B} set`]: 1 });
     const { moves, onHand } = await getHouseState();
     expect(onHand[item]).toBe(3);
@@ -75,6 +80,95 @@ describe("3D house", () => {
     await undoMove({ ...actor, id: moves[1].id });
     expect(await placed()).toEqual({ [`${A} set`]: 3 });
     await expect(undoMove({ ...actor, id: moves[1].id })).rejects.toThrow(/cannot be undone/);
+    await expect(work("MOVE", [{ from: A, to: B, quantity: 9 }])).rejects.toMatchObject({ code: "NONE_LEFT" });
+    await expect(work("MOVE", [{ to: B }])).rejects.toThrow(/Choose a location/);
+    await expect(work("STORE", [{ to: B, quantity: 0.5 }])).rejects.toThrow(/whole number/);
+  });
+
+  test("boxes that arrive before the stock is updated keep their place", async () => {
+    await work("ARRIVED", [{ to: A, quantity: 2 }]);
+    expect((await getHouseState()).onHand[item]).toBeUndefined();
+    await adjust(2); // the Google Sheet catches up
+    expect(await placed()).toEqual({ [`${A} set`]: 2 });
+  });
+
+  test("a repeated request counts once", async () => {
+    const id = `test-same-${Date.now()}`;
+    await work("ARRIVED", [{ to: A, quantity: 2 }], { id });
+    await work("ARRIVED", [{ to: A, quantity: 2 }], { id });
+    expect(await placed()).toEqual({ [`${A} set`]: 2 });
+  });
+
+  test("a sale takes one box, whether the shop order or the scan comes first", async () => {
+    await adjust(5);
+    await work("STORE", [{ to: A, quantity: 5 }]);
+    // Scan first, then the order reaches the stock
+    await work("SALE", [{ from: A }]);
+    await adjust(-1);
+    expect(await placed()).toEqual({ [`${A} set`]: 4 });
+    expect((await getHouseState()).toPick).toEqual([]);
+    // Order first: the box is off the place already and is only marked as picked
+    await adjust(-1);
+    expect(await placed()).toEqual({ [`${A} set`]: 3 });
+    expect((await getHouseState()).toPick).toEqual([[A, item, 1]]);
+    await work("SALE", [{ from: A }], { reference: "#1001" });
+    const s = await getHouseState();
+    expect(await placed()).toEqual({ [`${A} set`]: 3 });
+    expect(s.toPick).toEqual([]);
+    expect(s.onHand[item]).toBe(3);
+    expect(s.moves[0]).toMatchObject({ tp: "SALE", ref: "#1001" });
+    await undoMove({ ...actor, id: s.moves[0].id });
+    expect(await placed()).toEqual({ [`${A} set`]: 3 });
+    expect((await getHouseState()).toPick).toEqual([[A, item, 1]]);
+  });
+
+  test("swap two places, also when both hold the same set; undo puts everything back", async () => {
+    const box = `e${EAN}`;
+    await adjust(3);
+    await count(A, [[item, 2], [box, 4]]);
+    await count(B, [[item, 1]]);
+    await work("SWAP", [{ from: A, to: B, quantity: 2 }, { item: box, from: A, to: B, quantity: 4 }, { from: B, to: A }]);
+    expect(await placed()).toEqual({ [`${A} set`]: 1, [`${B} set`]: 2, [`${B} ${box}`]: 4 });
+    const move = (await getHouseState()).moves.find((m) => m.tp === "SWAP")!;
+    await undoMove({ ...actor, id: move.id });
+    expect(await placed()).toEqual({ [`${A} set`]: 2, [`${A} ${box}`]: 4, [`${B} set`]: 1 });
+    // One line that cannot be done: nothing is done
+    await expect(work("SWAP", [{ from: A, to: B }, { from: B, to: A, quantity: 50 }])).rejects.toMatchObject({ code: "NONE_LEFT" });
+    expect(await placed()).toEqual({ [`${A} set`]: 2, [`${A} ${box}`]: 4, [`${B} set`]: 1 });
+  });
+
+  test("reservations are handed over in parts or cancelled", async () => {
+    await adjust(4);
+    await work("STORE", [{ to: A, quantity: 4 }]);
+    const mine = async () => (await getHouseState()).reservations.filter((r) => r.p === item);
+    await expect(reserveBoxes({ ...actor, id: "test-res-0", items: [[item, 1]], reference: " " })).rejects.toThrow(/order number/);
+    await reserveBoxes({ ...actor, id: `test-res-${Date.now()}`, items: [[item, 3]], reference: "#1002" });
+    const [r] = await mine();
+    expect(r).toMatchObject({ n: 3, ref: "#1002" });
+    await work("SALE", [{ from: A, quantity: 2 }], { reservation: r.id, reference: r.ref });
+    expect(await mine()).toMatchObject([{ n: 1 }]);
+    await cancelReservation({ ...actor, id: r.id });
+    await cancelReservation({ ...actor, id: r.id });
+    expect(await mine()).toEqual([]);
+    expect((await getHouseState()).onHand[item]).toBe(4);
+  });
+
+  test("the badge says who did it and where they are", async () => {
+    await setPerson({ id: BADGE, name: "Tester" });
+    await expect(setPerson({ id: 21, name: "Nobody" })).rejects.toThrow(/badge/);
+    await adjust(1);
+    await work("STORE", [{ to: A }], { person: BADGE });
+    await countPlace({ ...actor, person: BADGE, location: B, items: [], whole: true });
+    let s = await getHouseState();
+    expect(s.moves[0]).toMatchObject({ q: BADGE, qn: "Tester" });
+    expect(s.places[B].qn).toBe("Tester");
+    expect(s.people[BADGE]).toMatchObject({ n: "Tester", l: B });
+    await setPresence({ id: BADGE, working: false });
+    expect((await getHouseState()).people[BADGE].at).toBe(0);
+    await setPerson({ id: BADGE, name: "" });
+    s = await getHouseState();
+    expect(s.people[BADGE]).toBeUndefined();
+    expect(s.moves[0].qn).toBe("Tester");
   });
 
   test("a count replaces the place and can be sent twice; other places stay", async () => {
@@ -108,7 +202,7 @@ describe("3D house", () => {
     await adjust(4);
     const box = `e${EAN}`;
     await count(A, [[box, 2], [item, 1]]);
-    await moveBoxes({ ...actor, item: box, from: A, to: B, quantity: 1 });
+    await work("MOVE", [{ item: box, from: A, to: B }]);
     expect(await placed()).toEqual({ [`${A} ${box}`]: 1, [`${A} set`]: 1, [`${B} ${box}`]: 1 });
     await identifyBarcode({ ...actor, barcode: EAN, item });
     expect(await placed()).toEqual({ [`${A} set`]: 2, [`${B} set`]: 1 });

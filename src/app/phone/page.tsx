@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import PhoneNotifications from "@/components/PhoneNotifications";
 import { getPushPublicKey, PUSH_ROLES } from "@/services/notifications/pushService";
+import { formatDateTime } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +31,6 @@ export default async function PhonePage() {
       },
     }),
   ]);
-  const when = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Brussels" });
   const eur = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" });
 
   return (
@@ -59,7 +59,7 @@ export default async function PhonePage() {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{name}</p>
                     <p className="text-sm text-slate-600 dark:text-slate-400">
-                      {`${s.marketplaceId![0]}${s.marketplaceId!.slice(1).toLowerCase()}`} · {when.format(s.saleDate)}
+                      {`${s.marketplaceId![0]}${s.marketplaceId!.slice(1).toLowerCase()}`} · {formatDateTime(s.saleDate)}
                       {s.items.length > 1 ? ` · ${s.items.length} products` : ""}
                       {s.status === "CANCELLED" ? " · cancelled" : ""}
                     </p>

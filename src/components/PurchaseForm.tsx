@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { createPurchaseAction, createNewProductAction } from "@/app/actions/inventoryActions";
 import { Plus, X } from "lucide-react";
+import { formatDate, parseTypedDate } from "@/lib/dates";
 
 interface PurchaseFormProps {
   variants: {
@@ -26,7 +27,7 @@ export default function PurchaseForm({ variants, accounts }: PurchaseFormProps) 
   
   // Intake Form State
   const [supplier, setSupplier] = useState("");
-  const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().substring(0, 10));
+  const [purchaseDate, setPurchaseDate] = useState(() => formatDate(new Date()));
   const [selectedVariantId, setSelectedVariantId] = useState("");
   const [selectedAccountId, setSelectedAccountId] = useState(accounts[0]?.id || "");
   const [quantity, setQuantity] = useState("1");
@@ -63,10 +64,13 @@ export default function PurchaseForm({ variants, accounts }: PurchaseFormProps) 
     if (isNaN(qty) || qty <= 0) return setFormError("Quantity must be a positive integer.");
     if (isNaN(cost) || cost <= 0) return setFormError("Unit cost must be a positive number.");
 
+    const boughtOn = parseTypedDate(purchaseDate);
+    if (!boughtOn) return setFormError("Type the purchase date as dd/mm/yyyy, for example 28/12/2026.");
+
     startTransition(async () => {
       const res = await createPurchaseAction({
         supplier,
-        purchaseDate: new Date(purchaseDate),
+        purchaseDate: boughtOn,
         items: [
           {
             productVariantId: selectedVariantId,
@@ -183,7 +187,9 @@ export default function PurchaseForm({ variants, accounts }: PurchaseFormProps) 
             Purchase Date
           </label>
           <input
-            type="date"
+            type="text"
+            inputMode="numeric"
+            placeholder="dd/mm/yyyy"
             required
             value={purchaseDate}
             onChange={(e) => setPurchaseDate(e.target.value)}

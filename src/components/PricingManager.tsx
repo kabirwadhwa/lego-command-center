@@ -11,6 +11,7 @@ import {
 } from "@/app/actions/marketplaceActions";
 import { ProductCondition } from "@prisma/client";
 import Link from "next/link";
+import { formatDate, formatTime } from "@/lib/dates";
 
 interface ListingInfo {
   id: string;
@@ -809,7 +810,7 @@ export default function PricingManager({
                   {activeResearch.productName}
                 </h3>
                 <div className="text-xs text-slate-400">
-                  Researched on {new Date(activeResearch.researchTimestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · Target Channel: <strong className="text-slate-200">{activeResearch.targetChannel}</strong>
+                  Researched on {formatTime(activeResearch.researchTimestamp)} · Target Channel: <strong className="text-slate-200">{activeResearch.targetChannel}</strong>
                 </div>
               </div>
             </div>
@@ -876,7 +877,7 @@ export default function PricingManager({
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Last Live Signal</span>
               <span className="text-xs font-bold text-slate-300 block mt-1.5">
                 {activeResearch.latestObservationAt
-                  ? new Date(activeResearch.latestObservationAt).toLocaleDateString([], { month: "short", day: "numeric" })
+                  ? formatDate(activeResearch.latestObservationAt)
                   : "None"}
               </span>
             </div>
@@ -1098,7 +1099,7 @@ export default function PricingManager({
                                   {obs.seller && !obs.seller.toLowerCase().includes("simulated") ? obs.seller : "—"}
                                 </td>
                                 <td className="py-2.5 px-3 text-slate-400 text-[11px]">
-                                  {new Date(obs.capturedAt).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}
+                                  {formatDate(obs.capturedAt)}
                                 </td>
                                 <td className="py-2.5 px-3">
                                   <span className="text-[10px] font-mono text-slate-400 font-semibold">
@@ -1176,7 +1177,7 @@ export default function PricingManager({
                                   {obs.seller && !obs.seller.toLowerCase().includes("simulated") ? obs.seller : "—"}
                                 </td>
                                 <td className="py-2.5 px-3 text-slate-400 text-[11px]">
-                                  {new Date(obs.capturedAt).toLocaleDateString([], { month: "short", day: "numeric" })}
+                                  {formatDate(obs.capturedAt)}
                                 </td>
                                 <td className="py-2.5 px-3">
                                   <span className="text-[10px] font-mono text-slate-400 font-semibold">

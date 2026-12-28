@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { loadSales, summarise } from "@/services/performance/salesPerformance";
+import { formatDate } from "@/lib/dates";
 
 export default async function DashboardPage() {
   const user = await getCurrentUser();
@@ -203,7 +204,7 @@ export default async function DashboardPage() {
                         {fmt(Number(sale.grossRevenue))}
                       </span>
                       <span className="text-[10px] text-slate-500 font-medium mt-0.5 block">
-                        {new Date(sale.saleDate).toLocaleDateString()}
+                        {formatDate(sale.saleDate)}
                       </span>
                     </div>
                   </div>

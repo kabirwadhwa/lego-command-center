@@ -3,8 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { UserRole } from "@prisma/client";
 import { checkRole } from "@/lib/auth";
+import { DomainError } from "@/lib/domainError";
 import { CatawikiChanges, importCatawikiOrders, RebuildResult, setCatawikiSets } from "@/services/catawiki/catawikiSales";
 import { StockResult, outgoingUnits, updateChannelStock, waitingChannelStock } from "@/services/marketplace/channelStock";
+import { selectForCatawiki, setCatawikiQuantity } from "@/services/catawiki/selection";
 import { CatawikiRow, CatawikiStatus } from "@/services/catawiki/ordersFile";
 
 const ROLES = [UserRole.ADMIN, UserRole.FAMILY_SELLER];
@@ -74,4 +76,25 @@ export async function setCatawikiSetsAction(objectNumber: string, sets: string):
   if (missing.length) return { success: false, error: `Not in the inventory: ${missing.join(", ")}` };
   refresh();
   return { success: true };
+}
+
+async function changeSelection(change: (actorName: string) => Promise<void>): Promise<{ success: boolean; error?: string }> {
+  const user = await checkRole(ROLES);
+  try {
+    await change(user.name);
+  } catch (err) {
+    if (err instanceof DomainError) return { success: false, error: err.message };
+    console.error("[catawiki] selection failed:", err);
+    return { success: false, error: "That did not work. Nothing was changed." };
+  }
+  for (const p of ["/inventory", "/inventory/catawiki"]) revalidatePath(p);
+  return { success: true };
+}
+
+export async function selectForCatawikiAction(productVariantId: string, selected: boolean) {
+  return changeSelection((actorName) => selectForCatawiki({ productVariantId: String(productVariantId), selected: selected === true, actorName }));
+}
+
+export async function setCatawikiQuantityAction(productVariantId: string, quantity: number) {
+  return changeSelection(() => setCatawikiQuantity(String(productVariantId), quantity));
 }

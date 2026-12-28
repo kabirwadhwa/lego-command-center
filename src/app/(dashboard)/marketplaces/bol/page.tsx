@@ -5,11 +5,11 @@ import { checkRole } from "@/lib/auth";
 import { bolEnvConfigured } from "@/services/marketplace/bolClient";
 import BolSyncButton from "@/components/BolSyncButton";
 import ChannelStock from "@/components/ChannelStock";
+import { formatDateTime } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
 const eur = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" });
-const time = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Brussels" });
 
 export default async function BolPage() {
   await checkRole([UserRole.ADMIN, UserRole.FAMILY_SELLER]);
@@ -37,7 +37,7 @@ export default async function BolPage() {
             {!bolEnvConfigured()
               ? "Not connected: BOL_CLIENT_ID and BOL_CLIENT_SECRET are missing in Railway."
               : state?.lastSyncAt
-                ? `Orders are read every 30 minutes, or when you click the button. Last read ${time.format(state.lastSyncAt)}.`
+                ? `Orders are read every 30 minutes, or when you click the button. Last read ${formatDateTime(state.lastSyncAt)}.`
                 : "Connected. The first read takes a few minutes."}
           </p>
         </div>
@@ -69,7 +69,7 @@ export default async function BolPage() {
               </span>
               <span className="shrink-0 text-right tabular-nums">
                 {eur.format(Number(o.grossRevenue))}
-                <span className="block text-slate-600 dark:text-slate-400">{time.format(o.saleDate)}</span>
+                <span className="block text-slate-600 dark:text-slate-400">{formatDateTime(o.saleDate)}</span>
               </span>
             </li>
           ))}

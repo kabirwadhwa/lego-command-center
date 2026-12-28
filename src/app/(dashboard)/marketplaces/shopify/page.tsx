@@ -5,6 +5,7 @@ import { UserRole, MarketplaceType } from "@prisma/client";
 import { shopifyEnvConfigured } from "@/services/marketplace/factory";
 import type { ShopifySyncSummary } from "@/services/marketplace/shopifyStoreSync";
 import ShopifyStoreClient, { StoreRow } from "@/components/ShopifyStoreClient";
+import { formatDate } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -124,7 +125,7 @@ export default async function ShopifyStorePage() {
               <li key={s.id} className="flex justify-between gap-4 py-2">
                 <span className="text-slate-300">{s.notes}</span>
                 <span className="whitespace-nowrap text-slate-400">
-                  {s.saleDate.toLocaleDateString("en-GB")} · {fmt(Number(s.grossRevenue))}
+                  {formatDate(s.saleDate)} · {fmt(Number(s.grossRevenue))}
                   {s.status === "CANCELLED" ? " · cancelled" : ""}
                 </span>
               </li>

@@ -19,6 +19,7 @@ import {
   type RuleInput,
 } from "@/app/actions/scoutingActions";
 import type { ScoredOffer, ScoutResult } from "@/services/scouting/scoutService";
+import { datesInText, formatDateTime, formatTime } from "@/lib/dates";
 
 /* ------------------------------------------------------------------ */
 /* Types & helpers                                                     */
@@ -350,7 +351,7 @@ function ResultView({
           </p>
           <p className="mt-1">
             Status: <span className="text-slate-200">{f.status}</span>
-            {f.retirementDate && <> · retired {f.retirementDate}</>}
+            {f.retirementDate && <> · retired {datesInText(f.retirementDate)}</>}
             {f.retirementSource && (
               <span className="text-slate-500">
                 {" "}
@@ -465,7 +466,7 @@ function ResultView({
                     <td className="whitespace-nowrap px-3 py-2 text-[11px]" title={o.evidence}>
                       <span className="text-emerald-400">✓ {o.source === "ADS" ? "asking price" : o.priceFrom === "LISTING" ? "BrickLink lot" : "live page"}</span>
                       {o.aiStatus === "CONFIRMED" && <span className="ml-1 text-sky-300">· AI ✓</span>}
-                      <span className="ml-1 text-slate-500">{new Date(o.checkedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</span>
+                      <span className="ml-1 text-slate-500">{formatTime(o.checkedAt)}</span>
                     </td>
                     <td className="px-3 py-2 text-slate-400">{o.quantityAvailable ?? DASH}</td>
                     <td className={`whitespace-nowrap px-3 py-2 ${(e.discountPct ?? 0) > 0 ? "text-emerald-400" : "text-red-400"}`}>{pct(e.discountPct)}</td>
@@ -578,7 +579,7 @@ function WatchTab({ items, canEdit }: { items: WatchItem[]; canEdit: boolean }) 
           </thead>
           <tbody className="divide-y divide-slate-800/70">
             {rows.map((i) => (
-              <tr key={i.id} className={`hover:bg-slate-800/30 ${i.gone ? "opacity-50" : ""}`} title={[i.reasons, i.notes].filter(Boolean).join("\n")}>
+              <tr key={i.id} className={`hover:bg-slate-800/30 ${i.gone ? "opacity-50" : ""}`} title={datesInText([i.reasons, i.notes].filter(Boolean).join("\n"))}>
                 <td className="px-3 py-1">
                   {i.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -770,7 +771,7 @@ function AutoTab({ rules, canEdit, isAdmin }: { rules: RuleRow[]; canEdit: boole
             </p>
             {last ? (
               <p className="mt-2 text-slate-300">
-                Last run {new Date(last.startedAt).toLocaleString("en-GB")} ({last.trigger.toLowerCase()}, {last.status}): {last.setsScouted} sets, {last.webQueries} web
+                Last run {formatDateTime(last.startedAt)} ({last.trigger.toLowerCase()}, {last.status}): {last.setsScouted} sets, {last.webQueries} web
                 searches, {last.offersSeen} offers, {last.itemsCreated} new to review{last.error ? <span className="text-amber-300"> — {last.error}</span> : null}
               </p>
             ) : (

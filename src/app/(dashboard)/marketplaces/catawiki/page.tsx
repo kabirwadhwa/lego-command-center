@@ -6,12 +6,11 @@ import { loadCatawikiChecks } from "@/services/performance/salesPerformance";
 import ChannelStock from "@/components/ChannelStock";
 import CatawikiUpload from "@/components/CatawikiUpload";
 import CatawikiSetForm from "@/components/CatawikiSetForm";
+import { formatDate, formatDateTime } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
 const eur = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" });
-const time = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Brussels" });
-const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "Europe/Brussels" });
 
 export default async function CatawikiPage() {
   await checkRole([UserRole.ADMIN, UserRole.FAMILY_SELLER]);
@@ -29,7 +28,7 @@ export default async function CatawikiPage() {
           <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Catawiki</h1>
           <p className={`mt-1 ${muted}`}>
             {c.lastImport
-              ? `Data from ${time.format(c.lastImport.exportedAt ?? c.lastImport.createdAt)}. Upload a new file to update it.`
+              ? `Data from ${formatDateTime(c.lastImport.exportedAt ?? c.lastImport.createdAt)}. Upload a new file to update it.`
               : "Upload the Orders file to bring in the Catawiki sales."}
           </p>
         </div>
@@ -54,7 +53,7 @@ export default async function CatawikiPage() {
                     <span className="min-w-0">
                       <span className="block truncate font-medium">{o.title}</span>
                       <span className="text-slate-600 dark:text-slate-400">
-                        Ordered {o.orderDate ? time.format(o.orderDate) : ""}
+                        Ordered {o.orderDate ? formatDateTime(o.orderDate) : ""}
                         {o.country ? ` · to ${o.country}` : ""}
                       </span>
                     </span>
@@ -80,7 +79,7 @@ export default async function CatawikiPage() {
                   <li key={o.objectNumber} className="flex justify-between gap-4 py-2 text-sm">
                     <span className="min-w-0 truncate">{o.title}</span>
                     <span className="shrink-0 tabular-nums">
-                      {eur.format(Number(o.bid))} · {day.format(o.auctionEnd)}
+                      {eur.format(Number(o.bid))} · {formatDate(o.auctionEnd)}
                     </span>
                   </li>
                 ))}
@@ -118,7 +117,7 @@ export default async function CatawikiPage() {
             <ul className={`mt-2 space-y-1 ${muted}`}>
               {imports.map((i) => (
                 <li key={i.id}>
-                  {time.format(i.createdAt)} · {i.actorName} · {i.objects} objects · {(i.changes as { newSales?: number }).newSales ?? 0} new sales
+                  {formatDateTime(i.createdAt)} · {i.actorName} · {i.objects} objects · {(i.changes as { newSales?: number }).newSales ?? 0} new sales
                 </li>
               ))}
             </ul>

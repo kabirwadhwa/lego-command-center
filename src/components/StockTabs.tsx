@@ -2,17 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ShoppingCart, ScanBarcode, Package, MapPin } from "lucide-react";
+import { ShoppingCart, ScanBarcode, Package, MapPin, Gavel } from "lucide-react";
 
 const TABS = [
   { href: "/purchases", label: "1. Purchases", hint: "Ordered / bought", icon: ShoppingCart },
   { href: "/receiving", label: "2. Receiving", hint: "Arrived → into stock", icon: ScanBarcode },
   { href: "/inventory", label: "3. Inventory", hint: "Stock on hand", icon: Package },
   { href: "/locations", label: "4. Locations", hint: "Where every box is", icon: MapPin },
+  { href: "/inventory/catawiki", label: "Catawiki selection", hint: "Picked for auction", icon: Gavel },
 ];
 
 /** Shared navigation for the Purchases → Receiving → Inventory → Locations stock flow. */
-export default function StockTabs({ pendingCount }: { pendingCount?: number }) {
+export default function StockTabs({ pendingCount, catawikiCount }: { pendingCount?: number; catawikiCount?: number }) {
   const pathname = usePathname();
   return (
     <div className="flex flex-wrap gap-2 text-xs font-semibold">
@@ -33,6 +34,9 @@ export default function StockTabs({ pendingCount }: { pendingCount?: number }) {
             <span className="hidden md:inline text-[10px] font-medium opacity-60">{t.hint}</span>
             {t.href === "/receiving" && !!pendingCount && (
               <span className="ml-1 px-1.5 rounded-full bg-amber-500 text-white text-[10px]">{pendingCount}</span>
+            )}
+            {t.href === "/inventory/catawiki" && !!catawikiCount && (
+              <span className="ml-1 px-1.5 rounded-full bg-blue-600 text-white text-[10px]">{catawikiCount}</span>
             )}
           </Link>
         );

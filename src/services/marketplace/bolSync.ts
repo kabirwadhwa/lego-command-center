@@ -13,6 +13,7 @@ import { updateChannelStock } from "./channelStock";
 import { markLiveChange } from "./shopifyStock";
 import { buildMatcher, linkSalesToSheet } from "./shopifyStoreSync";
 import { BolApiError, BolClient, BolOrder, bolEnvConfigured, envBolClient, keptQty, orderTotals } from "./bolClient";
+import { formatDate } from "@/lib/dates";
 
 const SYNC_ID = "bol";
 const MINUTE = 60_000;
@@ -75,7 +76,7 @@ export function newOrderMessage(order: BolOrder): PushMessage {
     .filter((d): d is string => !!d)
     .sort()[0];
   const dueText = due
-    ? `deliver by ${new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Brussels" }).format(new Date(due))}`
+    ? `deliver by ${formatDate(due)}`
     : null;
   return {
     title: `New bol order: ${eur(orderTotals(order).gross)}`,

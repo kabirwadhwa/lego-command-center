@@ -40,11 +40,14 @@ export async function productOfBarcode(db: Db, code: string) {
   );
 }
 
-/** Remembers a code. The first one is the product's EAN; a box can have more (another country, another print). */
-export async function addBarcode(db: Db, product: { id: string; ean: string | null }, code: string, source: "SCAN" | "CATALOGUE") {
-  if (!product.ean) await db.product.update({ where: { id: product.id }, data: { ean: code } });
-  else if (!sameCode(code).includes(product.ean)) {
-    await db.productBarcode.upsert({ where: { code: boxCode(code) }, create: { code: boxCode(code), productId: product.id, source }, update: { productId: product.id, source } });
+/**
+ * Remembers a code. The first one is the product's EAN; a box can have more (another country, another
+ * print). `units`: a brown carton holds several sets, so its code is never the EAN of one.
+ */
+export async function addBarcode(db: Db, product: { id: string; ean: string | null }, code: string, source: "SCAN" | "CATALOGUE", units = 1) {
+  if (!product.ean && units === 1) await db.product.update({ where: { id: product.id }, data: { ean: code } });
+  else if (!product.ean || !sameCode(code).includes(product.ean)) {
+    await db.productBarcode.upsert({ where: { code: boxCode(code) }, create: { code: boxCode(code), productId: product.id, source, units }, update: { productId: product.id, source, units } });
   }
 }
 

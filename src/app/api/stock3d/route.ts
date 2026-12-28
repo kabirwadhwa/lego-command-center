@@ -74,7 +74,7 @@ export async function POST(request: Request) {
         await setPresence({ id: b.id, working: b.working === true });
         break;
       case "identify":
-        await identifyBarcode({ ...actor, barcode: String(b.barcode), item: String(b.item) });
+        await identifyBarcode({ ...actor, barcode: String(b.barcode), item: String(b.item), units: b.units });
         break;
       case "recognise":
         data = await recogniseBarcode({ ...actor, barcode: String(b.barcode) });

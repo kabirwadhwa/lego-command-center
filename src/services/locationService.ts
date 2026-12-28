@@ -284,7 +284,7 @@ export async function takeOut(params: Actor & { productVariantId: string; locati
 }
 
 /** Unknown box barcode: remember it as the EAN of a set, so the next scan is recognised. */
-export async function linkBarcode(params: Actor & { code: string; setNumber: string }) {
+export async function linkBarcode(params: Actor & { code: string; setNumber: string; units?: number }) {
   const code = normalizeScanCode(params.code);
   if (!/^[0-9A-Z-]{4,32}$/.test(code)) throw new DomainError("VALIDATION_ERROR", "That does not look like a valid barcode.");
   const setNumber = plainCode(params.setNumber);
@@ -293,14 +293,14 @@ export async function linkBarcode(params: Actor & { code: string; setNumber: str
     if (!product) throw new DomainError("NOT_FOUND", `Set ${setNumber} is not in the inventory.`);
     const clash = await productOfBarcode(tx, code);
     if (clash && clash.id !== product.id) throw new DomainError("VALIDATION_ERROR", `Barcode ${code} already belongs to ${clash.setNumber} ${clash.name}.`);
-    if (!clash) await addBarcode(tx, product, code, "SCAN");
+    if (!clash) await addBarcode(tx, product, code, "SCAN", params.units);
     await tx.auditLog.create({
       data: {
         actorType: ActorType.USER,
         actorId: params.actorId,
         actorName: params.actorName,
         action: "LINK_BARCODE",
-        details: `Barcode ${code} linked to set ${product.setNumber}.`,
+        details: `Barcode ${code} linked to set ${product.setNumber}${params.units && params.units > 1 ? `, ${params.units} in a carton` : ""}.`,
       },
     });
     return { code, setNumber: product.setNumber, name: product.name };

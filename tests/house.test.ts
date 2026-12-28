@@ -238,6 +238,19 @@ describe("3D house", () => {
     expect(await placed()).toEqual({});
   });
 
+  test("a brown carton counts as the sets inside it, also when scanned before its code was known", async () => {
+    const box = `e${EAN}`;
+    await work("ARRIVED", [{ item: box, to: B, quantity: 1 }]);
+    await count(A, [[box, 2], [item, 1]]);
+    await identifyBarcode({ ...actor, barcode: EAN, item, units: 3 });
+    const s = await getHouseState();
+    expect(await placed()).toEqual({ [`${A} set`]: 7, [`${B} set`]: 3 });
+    expect([s.onHand[item], s.units[EAN], s.codes[EAN]]).toEqual([3, 3, item]);
+    await count(B, [[box, 2]]); // a device that did not know the code yet
+    expect((await placed())[`${B} set`]).toBe(6);
+    await expect(identifyBarcode({ ...actor, barcode: EAN, item, units: 0 })).rejects.toThrow();
+  });
+
   test("unknown barcodes are counted first and identified later", async () => {
     await adjust(4);
     const box = `e${EAN}`;

@@ -11,6 +11,8 @@ that talks to the tool (`/api/stock3d`, `src/services/houseService.ts`); the res
 - With `SHOP_PUSH=on` those changes also go to Shopify and bol (`stockPush.ts`), always as "2 more" or
   "1 less", never as a total. Without it nothing is written to a shop.
 - An unknown box barcode is looked up in the set catalogue once and remembered (`barcodeService.ts`).
+- A code nobody knows is linked by typing the set number once. A brown carton has a code of its own: it is
+  remembered with the number of sets inside (`ProductBarcode.units`). LEGO's square code counts nothing.
 - In a count the same label read twice within a second counts once; the page offers "another box".
 - "Sale" takes a box off its place. When the shop order reached the stock first, the box is already off
   its place and the scan only marks it as picked (`PlacementMove.picked`), so no box is taken twice.

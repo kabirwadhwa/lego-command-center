@@ -172,6 +172,7 @@ model Product {
   theme     String
   imageUrl  String?
   ean       String?  // Optional global barcode
+  barcodes  ProductBarcode[]
   productType String @default("LEGO_SET") // "LEGO_SET" | "LEGO_PART" | "INTERNAL_SKU"
   status    String   @default("ACTIVE") // "ACTIVE" | "ARCHIVED"
   createdAt DateTime @default(now())
@@ -455,6 +456,8 @@ model PlacementMove {
   previous     Int? // COUNT: units registered before
   groupId      String? // Moves made and undone together. Also stops a repeated request from counting twice
   reference    String? // Order number of a sale or reservation
+  channel      String? // SALE: DIRECT, SHOPIFY, BOL or CATAWIKI. Null for moves that never touch stock
+  stockChange  Int       @default(0) // Units our company stock went up or down with this move
   picked       Int       @default(0) // LEFT: units someone has since taken from the place
   alreadyLeft  Int       @default(0) // SALE: units a stock update had already removed from the place
   actorId      String
@@ -467,6 +470,50 @@ model PlacementMove {
   @@index([createdAt])
   @@index([groupId])
   @@index([item, type])
+}
+
+/// More barcodes of a product: a LEGO box can have a European and an American one.
+model ProductBarcode {
+  code      String   @id
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  source    String // SCAN | CATALOGUE
+  createdAt DateTime @default(now())
+
+  @@index([productId])
+}
+
+/// A stock change of a scan that still has to reach a shop, or did.
+model StockPush {
+  id               String          @id @default(uuid())
+  productVariantId String
+  channel          MarketplaceType // SHOPIFY or BOL
+  units            Int
+  groupId          String // PlacementMove.groupId of the scan
+  reversesId       String?         @unique // An undone scan: gives back what this push really changed
+  status           String          @default("PENDING") // PENDING | RUNNING | DONE | SKIPPED | FAILED | CANCELLED
+  applied          Int             @default(0)
+  request          Json? // What was sent, so a retry after a lost answer repeats exactly the same
+  attempts         Int             @default(0)
+  nextTryAt        DateTime        @default(now())
+  note             String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([status, nextTryAt])
+  @@index([groupId])
+}
+
+/// Our own offers on bol, to know which offer a set is.
+model BolOffer {
+  id        String   @id
+  ean       String
+  reference String?
+  condition String?
+  method    String?
+  syncedAt  DateTime @default(now())
+
+  @@index([ean])
 }
 
 /// Someone working in the house. The number is on their badge (USR-01 to USR-20).
@@ -726,6 +773,7 @@ model IntegrationSync {
 model ShopifyStockPending {
   productVariantId String    @id
   units            Int       // negative = sold on Shopify, positive = added there
+  arrived          Int       @default(0) // Part of units: boxes scanned as arrived that no sheet purchase shows yet
   since            DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 }

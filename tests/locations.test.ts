@@ -116,7 +116,10 @@ describe("Scanning boxes to locations", () => {
     expect(await lookupScan(EAN)).toEqual({ type: "UNKNOWN", code: EAN });
     await linkBarcode({ ...actor, code: EAN, setNumber: SET });
     expect(await lookupScan(EAN)).toMatchObject({ type: "ITEM", items: [{ sku: SKU }] });
-    await expect(linkBarcode({ ...actor, code: "5702099988834", setNumber: SET })).rejects.toThrow(/already has barcode/);
+    // A box from another country has a second barcode
+    await linkBarcode({ ...actor, code: "5702099988834", setNumber: SET });
+    expect(await lookupScan("5702099988834")).toMatchObject({ type: "ITEM", items: [{ sku: SKU }] });
+    expect(await lookupScan(EAN)).toMatchObject({ type: "ITEM", items: [{ sku: SKU }] });
   });
 
   test("put away, move and take out change places but never stock", async () => {

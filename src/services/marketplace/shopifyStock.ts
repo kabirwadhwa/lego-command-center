@@ -79,6 +79,25 @@ export function carryPending(prev: number, next: number, pending: number): { car
   return { carry: Math.abs(moved) >= Math.abs(pending) ? 0 : pending - moved, conflict: false };
 }
 
+/**
+ * The same with boxes that were scanned as arrived. Those wait for a purchase in the sheet; the rest
+ * (sales and shop changes) waits for the sheet's stock to move. `bought`: units of new purchases.
+ */
+export function carryScanned(
+  prev: number,
+  next: number,
+  bought: number,
+  pending: { units: number; arrived: number }
+): { carry: number; arrived: number; conflict: boolean } {
+  const other = pending.units - pending.arrived;
+  const matched = Math.min(pending.arrived, bought);
+  // A new purchase in the sheet says nothing about units that were sold online: those stay off.
+  const fresh = other < 0 ? bought - matched : 0;
+  const { carry, conflict } = carryPending(prev, next - matched - fresh, other);
+  const arrived = pending.arrived - matched;
+  return { carry: carry + arrived, arrived, conflict };
+}
+
 /* ------------------------------------------------------------------ */
 /* Applying Shopify changes                                            */
 /* ------------------------------------------------------------------ */
@@ -103,12 +122,13 @@ export async function lockedQuantity(tx: Tx, productVariantId: string, companyId
 }
 
 /**
- * Moves company stock for something that happened on a sales channel, logs it, and remembers it as
- * pending until the sheet shows it. The caller holds lockStockSources and settles the placements.
+ * Moves company stock for something that happened on a sales channel or was scanned (`userId`), logs
+ * it, and remembers it as pending until the sheet shows it. `arrived`: boxes that came in, or an
+ * arrival that is undone. The caller holds lockStockSources and settles the placements.
  */
 export async function moveCompanyStock(
   tx: Tx,
-  m: { productVariantId: string; companyId: string; change: number; channel: MarketplaceType; actorName: string; reason: string }
+  m: { productVariantId: string; companyId: string; change: number; channel?: MarketplaceType; userId?: string; actorName: string; reason: string; arrived?: boolean }
 ) {
   const { productVariantId, change } = m;
   const key = { productVariantId_inventoryAccountId: { productVariantId, inventoryAccountId: m.companyId } };
@@ -129,19 +149,20 @@ export async function moveCompanyStock(
     data: {
       productVariantId,
       inventoryAccountId: m.companyId,
-      type: InventoryTransactionType.IMPORT,
+      type: m.userId ? InventoryTransactionType.MANUAL_ADJUSTMENT : InventoryTransactionType.IMPORT,
       quantity: change,
       channel: m.channel,
-      actorType: ActorType.MARKETPLACE,
-      actorId: m.channel,
+      actorType: m.userId ? ActorType.USER : ActorType.MARKETPLACE,
+      actorId: m.userId ?? m.channel ?? "SYSTEM",
       actorName: m.actorName,
       notes: `${m.reason}: ${balance.quantity} → ${quantity}`,
     },
   });
   const pending = await tx.shopifyStockPending.findUnique({ where: { productVariantId } });
   const units = (pending?.units ?? 0) + change;
-  if (units === 0) await tx.shopifyStockPending.deleteMany({ where: { productVariantId } });
-  else await tx.shopifyStockPending.upsert({ where: { productVariantId }, create: { productVariantId, units }, update: { units } });
+  const arrived = Math.max(0, (pending?.arrived ?? 0) + (m.arrived ? change : 0));
+  if (units === 0 && arrived === 0) await tx.shopifyStockPending.deleteMany({ where: { productVariantId } });
+  else await tx.shopifyStockPending.upsert({ where: { productVariantId }, create: { productVariantId, units, arrived }, update: { units, arrived } });
 }
 
 /** Applies Shopify stock changes. Call inside a transaction that holds lockStockSources. */
@@ -277,7 +298,7 @@ export async function checkStockDiscrepancies(problems: StockProblem[] = []): Pr
   const behind = pending.filter((p) => sheet?.lastStatus === "OK" && sheet.lastSyncAt && sheet.lastSyncAt.getTime() - p.since.getTime() > SHEET_GRACE_MS);
   if (behind.length <= MAX_BEHIND) {
     for (const p of behind) {
-      add(p.productVariantId, `Online sales or changes of ${p.units > 0 ? "+" : ""}${p.units} since ${day.format(p.since)}, but the Google Sheet still has the old number.`);
+      add(p.productVariantId, `Sales or changes of ${p.units > 0 ? "+" : ""}${p.units} since ${day.format(p.since)}, but the Google Sheet still has the old number.`);
     }
   }
 
@@ -302,7 +323,7 @@ export async function checkStockDiscrepancies(problems: StockProblem[] = []): Pr
   const summary = previous.find((a) => !a.productVariantId && a.message.startsWith(SHEET_BEHIND));
   if (behind.length > MAX_BEHIND) {
     const units = behind.reduce((a, p) => a + Math.abs(p.units), 0);
-    const message = `${SHEET_BEHIND}${units} units of ${behind.length} sets were sold or changed online, but the Google Sheet still has the old numbers. The tool already counts them.`;
+    const message = `${SHEET_BEHIND}${units} units of ${behind.length} sets were sold or changed, but the Google Sheet still has the old numbers. The tool already counts them.`;
     if (!summary) {
       await prisma.alert.create({ data: { type: AlertType.RECONCILIATION_DISCREPANCY, severity: AlertSeverity.WARNING, message } });
       fresh.push(message.slice(STOCK_ALERT.length));

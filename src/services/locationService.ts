@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { ActorType, Prisma } from "@prisma/client";
 import { DomainError } from "@/lib/domainError";
+import { addBarcode, boxCode, productOfBarcode } from "@/services/barcodeService";
 import { normalizeScanCode, plainCode } from "@/lib/scanCode";
 
 type Tx = Prisma.TransactionClient;
@@ -71,6 +72,7 @@ export async function lookupScan(raw: string): Promise<ScanLookup> {
       OR: [
         { sku: { equals: code, mode: "insensitive" } },
         { product: { ean: code } },
+        { product: { barcodes: { some: { code: boxCode(code) } } } },
         { product: { setNumber: { equals: code, mode: "insensitive" } } },
       ],
     },
@@ -120,6 +122,8 @@ export async function logMove(
     groupId?: string;
     reference?: string;
     alreadyLeft?: number;
+    channel?: string;
+    stockChange?: number;
     personId?: number;
     personName?: string;
   }
@@ -287,12 +291,9 @@ export async function linkBarcode(params: Actor & { code: string; setNumber: str
   return prisma.$transaction(async (tx) => {
     const product = await tx.product.findFirst({ where: { setNumber: { equals: setNumber, mode: "insensitive" } } });
     if (!product) throw new DomainError("NOT_FOUND", `Set ${setNumber} is not in the inventory.`);
-    const clash = await tx.product.findFirst({ where: { ean: code, NOT: { id: product.id } } });
-    if (clash) throw new DomainError("VALIDATION_ERROR", `Barcode ${code} already belongs to ${clash.setNumber} ${clash.name}.`);
-    if (product.ean && product.ean !== code) {
-      throw new DomainError("VALIDATION_ERROR", `${product.setNumber} already has barcode ${product.ean}.`);
-    }
-    await tx.product.update({ where: { id: product.id }, data: { ean: code } });
+    const clash = await productOfBarcode(tx, code);
+    if (clash && clash.id !== product.id) throw new DomainError("VALIDATION_ERROR", `Barcode ${code} already belongs to ${clash.setNumber} ${clash.name}.`);
+    if (!clash) await addBarcode(tx, product, code, "SCAN");
     await tx.auditLog.create({
       data: {
         actorType: ActorType.USER,

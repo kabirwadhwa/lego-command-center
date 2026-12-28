@@ -6,6 +6,7 @@
  *
  * Every minute: changed Shopify orders (every 15 minutes the whole store), and the Google Sheet
  * when its automatic sync is on and due. Every 30 minutes: bol orders, once the bol keys are set.
+ * Also sends scanned stock changes the shops did not take yet, and learns box barcodes.
  * LIVE_SCHEDULER=off disables it.
  */
 export async function register() {
@@ -42,6 +43,12 @@ export async function register() {
         await maybeAutoSync();
         const { bolTick } = await import("./services/marketplace/bolSync");
         void bolTick(); // the first run reads three months and must not hold up the rest
+        const { pushStock } = await import("./services/marketplace/stockPush");
+        void pushStock(); // scans that a shop did not take yet
+        const { barcodeTick } = await import("./services/barcodeService");
+        await barcodeTick();
+        const { recogniseCounted } = await import("./services/houseService");
+        await recogniseCounted();
       } catch (err) {
         console.error("[live-scheduler]", err);
       } finally {

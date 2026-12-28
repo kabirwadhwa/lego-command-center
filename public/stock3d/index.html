@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Brickworld stock 3D</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Rubik:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="app.css">
+</head><body>
+<main id="app">
+  <header id="barra"><img src="logo.png" alt="Brickworld"><h1>Stock</h1><div id="arriba"><select id="idioma" aria-label="Taal / Idioma / Language"><option value="nl">NL</option><option value="es">ES</option><option value="en">EN</option></select></div></header>
+  <section id="escena">
+    <canvas id="lienzo"></canvas><div id="pins"></div>
+    <p id="pista"></p>
+    <div id="carga"><b id="cargat">Brickworld</b><span id="cargax"></span></div>
+    <div id="mandos">
+      <div id="plantas" role="group"></div>
+      <label id="lsep"><span id="septxt"></span><input id="separar" type="range" min="0" max="100" value="50"></label>
+      <button id="corte" type="button" aria-pressed="true"></button>
+      <button id="inicio" type="button"></button>
+    </div>
+  </section>
+  <aside id="panel">
+    <div id="modo" hidden><span id="modot"></span></div>
+    <nav id="tabs" role="tablist"></nav>
+    <div id="cuerpo" tabindex="-1"></div>
+  </aside>
+</main>
+<div id="toast" role="status" hidden></div>
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="textos.js"></script>
+<script src="escena.js"></script>
+<script src="datos.js"></script>
+<script src="app.js"></script>
+</body></html>

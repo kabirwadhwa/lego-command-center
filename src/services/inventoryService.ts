@@ -351,7 +351,11 @@ export class InventoryService {
       }
 
       // Sold units also leave their storage location
-      await settlePlacements(tx, items.map((i) => i.productVariantId));
+      await settlePlacements(
+        tx,
+        items.map((i) => i.productVariantId),
+        items.reduce((m, i) => m.set(i.productVariantId, (m.get(i.productVariantId) ?? 0) - i.quantity), new Map<string, number>())
+      );
 
       // 3. Create the commercial Sale and SaleItem records
       const netRevenue = marketplaceFees !== null 
@@ -675,7 +679,7 @@ export class InventoryService {
         },
       });
 
-      if (quantityChange < 0) await settlePlacements(tx, [productVariantId]);
+      if (quantityChange < 0) await settlePlacements(tx, [productVariantId], new Map([[productVariantId, quantityChange]]));
 
       // 3. Create Audit Log entry
       await tx.auditLog.create({

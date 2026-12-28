@@ -489,7 +489,11 @@ export async function runSheetSync(input: {
             "lastUpdated" = NOW()`;
       }
       for (const part of chunk(ledger, 500)) await tx.inventoryTransaction.createMany({ data: part });
-      await settlePlacements(tx, upserts.map((u) => u.v));
+      await settlePlacements(
+        tx,
+        upserts.map((u) => u.v),
+        ledger.reduce((m, l) => m.set(l.productVariantId, (m.get(l.productVariantId) ?? 0) + l.quantity), new Map<string, number>())
+      );
 
       // ---- 5b. Remove placeholder Shopify listings invented by the first import script (price = cost x 1.35).
       // Real listings will come from the Shopify connection.

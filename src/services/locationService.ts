@@ -5,7 +5,7 @@ import { normalizeScanCode, plainCode } from "@/lib/scanCode";
 
 type Tx = Prisma.TransactionClient;
 
-interface Actor {
+export interface Actor {
   actorId: string;
   actorName: string;
 }
@@ -84,7 +84,7 @@ export async function lookupScan(raw: string): Promise<ScanLookup> {
 // ---------- Placement primitives (run inside a transaction) ----------
 
 /** Locks the item and returns its stock and placements. Every placement change starts here. */
-async function lockItem(tx: Tx, productVariantId: string) {
+export async function lockItem(tx: Tx, productVariantId: string) {
   const locked = await tx.$queryRaw<{ id: string }[]>`
     SELECT "id" FROM "ProductVariant" WHERE "id" = ${productVariantId} FOR NO KEY UPDATE
   `;
@@ -93,7 +93,7 @@ async function lockItem(tx: Tx, productVariantId: string) {
   return toScannedItem(v);
 }
 
-async function changePlacement(tx: Tx, item: ScannedItem, locationId: string, delta: number) {
+export async function changePlacement(tx: Tx, item: ScannedItem, locationId: string, delta: number) {
   const current = item.places.find((p) => p.locationId === locationId)?.quantity ?? 0;
   const quantity = current + delta;
   const where = { productVariantId_locationId: { productVariantId: item.id, locationId } };
@@ -104,8 +104,30 @@ async function changePlacement(tx: Tx, item: ScannedItem, locationId: string, de
   }
 }
 
+export type MoveType = "STORE" | "TAKE_OUT" | "MOVE" | "COUNT" | "LEFT";
+
+/** History shown in the 3D house. */
+export async function logMove(
+  tx: Tx,
+  actor: Actor,
+  move: { type: MoveType; item: string; from?: string; to?: string; quantity: number; previous?: number }
+) {
+  await tx.placementMove.create({
+    data: {
+      type: move.type,
+      item: move.item,
+      fromLocation: move.from,
+      toLocation: move.to,
+      quantity: move.quantity,
+      previous: move.previous,
+      actorId: actor.actorId,
+      actorName: actor.actorName,
+    },
+  });
+}
+
 /** Keeps ProductVariant.storageLocation equal to the location holding the most units. */
-async function refreshMainLocation(tx: Tx, productVariantId: string) {
+export async function refreshMainLocation(tx: Tx, productVariantId: string) {
   const top = await tx.stockPlacement.findFirst({
     where: { productVariantId },
     include: { location: true },
@@ -117,8 +139,11 @@ async function refreshMainLocation(tx: Tx, productVariantId: string) {
 /**
  * After stock went down (sale, write-off, sheet sync): removes units from their location when it is
  * certain which one they left. With several locations it stays as is and shows up under "Needs a check".
+ * `change` holds the stock change per item. No more units than that leave a place, so a count that
+ * found more boxes than the stock says is not lost at the next sale.
  */
-export async function settlePlacements(tx: Tx, productVariantIds: string[]) {
+export async function settlePlacements(tx: Tx, productVariantIds: string[], change?: Map<string, number>) {
+  const system = { actorId: "SYSTEM", actorName: "Stock update" };
   const rows = await tx.stockPlacement.findMany({
     where: { productVariantId: { in: [...new Set(productVariantIds)] } },
     select: { productVariantId: true },
@@ -126,20 +151,29 @@ export async function settlePlacements(tx: Tx, productVariantIds: string[]) {
     orderBy: { productVariantId: "asc" },
   });
   for (const { productVariantId } of rows) {
+    const gone = change ? -(change.get(productVariantId) ?? 0) : Infinity;
+    if (gone <= 0) continue;
     const item = await lockItem(tx, productVariantId);
     const placed = item.places.reduce((n, p) => n + p.quantity, 0);
     if (placed <= item.onHand) continue;
-    if (item.onHand <= 0) await tx.stockPlacement.deleteMany({ where: { productVariantId } });
-    else if (item.places.length === 1) await changePlacement(tx, item, item.places[0].locationId, item.onHand - placed);
-    else continue;
+    if (item.onHand <= 0) {
+      await tx.stockPlacement.deleteMany({ where: { productVariantId } });
+      for (const p of item.places) await logMove(tx, system, { type: "LEFT", item: productVariantId, from: p.name, quantity: p.quantity });
+    } else if (item.places.length === 1) {
+      const quantity = Math.min(placed - item.onHand, gone);
+      await changePlacement(tx, item, item.places[0].locationId, -quantity);
+      await logMove(tx, system, { type: "LEFT", item: productVariantId, from: item.places[0].name, quantity });
+    } else continue;
     await refreshMainLocation(tx, productVariantId);
   }
 }
 
 /** Puts freshly received units at a location (never more than what has no location yet). */
-export async function placeReceivedUnits(tx: Tx, productVariantId: string, location: LocationRef, quantity: number) {
+export async function placeReceivedUnits(tx: Tx, actor: Actor, productVariantId: string, location: LocationRef, quantity: number) {
   const item = await lockItem(tx, productVariantId);
-  await changePlacement(tx, item, location.id, Math.min(quantity, item.unplaced));
+  const units = Math.min(quantity, item.unplaced);
+  await changePlacement(tx, item, location.id, units);
+  if (units > 0) await logMove(tx, actor, { type: "STORE", item: productVariantId, to: location.name, quantity: units });
   await refreshMainLocation(tx, productVariantId);
 }
 
@@ -185,18 +219,19 @@ export async function putAway(params: Actor & { productVariantId: string; locati
     const item = await lockItem(tx, params.productVariantId);
     const loc = await getLocation(tx, params.locationId);
     if (item.onHand <= 0) {
-      throw new DomainError("VALIDATION_ERROR", `${item.name} has 0 in stock. Receive it first, then put it away.`);
+      throw new DomainError("NO_UNPLACED_STOCK", `${item.name} has 0 in stock. Receive it first, then put it away.`);
     }
     if (item.unplaced === 0) {
       throw new DomainError(
-        "VALIDATION_ERROR",
+        "NO_UNPLACED_STOCK",
         `All ${item.onHand} of ${item.name} already have a place (${describePlaces(item)}). Use Move, or correct the stock if you have more.`
       );
     }
     if (params.quantity > item.unplaced) {
-      throw new DomainError("VALIDATION_ERROR", `Only ${item.unplaced} of ${item.name} still need a place.`);
+      throw new DomainError("NO_UNPLACED_STOCK", `Only ${item.unplaced} of ${item.name} still need a place.`);
     }
     await changePlacement(tx, item, loc.id, params.quantity);
+    await logMove(tx, params, { type: "STORE", item: item.id, to: loc.name, quantity: params.quantity });
     return finish(tx, params, item, "PUT_AWAY", `Put ${params.quantity} x ${item.sku} at ${loc.name}.`);
   });
 }
@@ -215,10 +250,11 @@ export async function moveStock(
     const to = await getLocation(tx, params.toLocationId);
     const available = item.places.find((p) => p.locationId === from.id)?.quantity ?? 0;
     if (params.quantity > available) {
-      throw new DomainError("VALIDATION_ERROR", `Only ${available} of ${item.name} at ${from.name}.`);
+      throw new DomainError("NONE_LEFT", `Only ${available} of ${item.name} at ${from.name}.`);
     }
     await changePlacement(tx, item, from.id, -params.quantity);
     await changePlacement(tx, item, to.id, params.quantity);
+    await logMove(tx, params, { type: "MOVE", item: item.id, from: from.name, to: to.name, quantity: params.quantity });
     return finish(tx, params, item, "MOVE_LOCATION", `Moved ${params.quantity} x ${item.sku} from ${from.name} to ${to.name}.`);
   });
 }
@@ -231,9 +267,10 @@ export async function takeOut(params: Actor & { productVariantId: string; locati
     const loc = await getLocation(tx, params.locationId);
     const available = item.places.find((p) => p.locationId === loc.id)?.quantity ?? 0;
     if (params.quantity > available) {
-      throw new DomainError("VALIDATION_ERROR", `Only ${available} of ${item.name} at ${loc.name}.`);
+      throw new DomainError("NONE_LEFT", `Only ${available} of ${item.name} at ${loc.name}.`);
     }
     await changePlacement(tx, item, loc.id, -params.quantity);
+    await logMove(tx, params, { type: "TAKE_OUT", item: item.id, from: loc.name, quantity: params.quantity });
     return finish(tx, params, item, "TAKE_OUT", `Took ${params.quantity} x ${item.sku} out of ${loc.name}.`);
   });
 }

@@ -80,9 +80,9 @@ export default async function LocationsPage({ searchParams }: { searchParams: Pr
 
       {toCheck.length > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/20 dark:border-amber-900/40 p-5 space-y-3">
-          <p className="font-bold text-sm text-amber-900 dark:text-amber-300">Where did these leave from?</p>
+          <p className="font-bold text-sm text-amber-900 dark:text-amber-300">More boxes in places than in stock</p>
           <p className="text-amber-900/80 dark:text-amber-300/80">
-            Stock went down for these items, and they were in more than one place. Choose the place that is now emptier.
+            Either a box left and it is not known from which place: choose the place that is now emptier. Or a count found more boxes than the stock says: then correct the stock.
           </p>
           {toCheck.map((i) => (
             <div key={i.id} className="flex flex-wrap items-center gap-3">

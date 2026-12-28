@@ -259,7 +259,11 @@ export async function updateChannelStock(opts: { approvedBy?: string } = {}): Pr
         if (r.channel === "BOL") await tx.sale.update({ where: { id: r.rowId }, data });
         else await tx.catawikiObject.update({ where: { objectNumber: r.rowId }, data });
       }
-      await settlePlacements(tx, moving.map((l) => l.productVariantId));
+      await settlePlacements(
+        tx,
+        moving.map((l) => l.productVariantId),
+        moving.reduce((m, l) => m.set(l.productVariantId, (m.get(l.productVariantId) ?? 0) + l.change), new Map<string, number>())
+      );
       // An approved list already showed what could not come off.
       const problems: StockProblem[] = opts.approvedBy
         ? []

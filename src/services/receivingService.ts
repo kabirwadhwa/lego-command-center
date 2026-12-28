@@ -141,7 +141,7 @@ export async function receivePurchaseItem(
     const location = params.location?.trim();
     if (location) {
       const loc = await tx.stockLocation.upsert({ where: { name: location }, update: {}, create: { name: location } });
-      await placeReceivedUnits(tx, item.productVariantId, loc, qty);
+      await placeReceivedUnits(tx, params, item.productVariantId, loc, qty);
     }
 
     await tx.auditLog.create({
@@ -242,6 +242,8 @@ export async function deleteLocation(id: string) {
     where: { OR: [{ storageLocation: loc.name }, { placements: { some: { locationId: loc.id } } }] },
   });
   if (inUse > 0) throw new DomainError("VALIDATION_ERROR", `"${loc.name}" is still used by ${inUse} item(s). Move them first.`);
+  const unknown = await prisma.unknownBoxCount.count({ where: { locationId: id } });
+  if (unknown > 0) throw new DomainError("VALIDATION_ERROR", `"${loc.name}" still holds counted boxes with an unknown barcode. Identify them first.`);
   await prisma.stockLocation.delete({ where: { id } });
 }
 

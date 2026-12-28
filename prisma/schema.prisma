@@ -203,6 +203,7 @@ model ProductVariant {
   alerts          Alert[]
   syncJobs        SyncJob[]
   placements      StockPlacement[]
+  reservations    StockReservation[]
 }
 
 // Relational Account Entity (Vervliet Enterprises or Stock X)
@@ -408,6 +409,7 @@ model StockLocation {
   maxUnits    Int       @default(0) // 0 = no maximum
   verified    Boolean   @default(false) // Its position on the house plan was checked
   countedAt   DateTime? // Last full count of this place
+  countedBy   String?
   createdAt   DateTime @default(now())
 
   placements StockPlacement[]
@@ -445,22 +447,47 @@ model UnknownBoxCount {
 // or "e" + barcode for a box that is not identified yet.
 model PlacementMove {
   id           String    @id @default(uuid())
-  type         String // STORE | TAKE_OUT | MOVE | COUNT | LEFT (stock went down, e.g. a sale)
+  type         String // STORE | ARRIVED | TAKE_OUT | SALE | MOVE | SWAP | COUNT | RESERVE | CANCEL | LEFT (stock went down, e.g. a sale)
   item         String
   fromLocation String?
   toLocation   String?
   quantity     Int
   previous     Int? // COUNT: units registered before
+  groupId      String? // Moves made and undone together. Also stops a repeated request from counting twice
+  reference    String? // Order number of a sale or reservation
+  picked       Int       @default(0) // LEFT: units someone has since taken from the place
+  alreadyLeft  Int       @default(0) // SALE: units a stock update had already removed from the place
   actorId      String
   actorName    String
+  personId     Int? // Badge of who did it
+  personName   String?
   undoneAt     DateTime?
   createdAt    DateTime  @default(now())
 
   @@index([createdAt])
+  @@index([groupId])
+  @@index([item, type])
 }
 
-// The 3D house plan (walls and position of every location). Uploaded in the app, never stored in the
-// repository: it describes a private home. Single row, id "default".
+/// Someone working in the house. The number is on their badge (USR-01 to USR-20).
+model HousePerson {
+  id         Int       @id
+  name       String
+  lastSeenAt DateTime?
+  location   String? // Where they last worked
+}
+
+/// Units held for an order. They stay in stock until they are handed over.
+model StockReservation {
+  id               String         @id @default(uuid())
+  productVariantId String
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id], onDelete: Cascade)
+  quantity         Int
+  reference        String
+  personName       String?
+  createdAt        DateTime       @default(now())
+}
+
 model HousePlan {
   id             String    @id @default("default")
   plan           Json

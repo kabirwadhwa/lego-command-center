@@ -12,10 +12,7 @@ import {
   linkBarcode,
   lockItem,
   logMove,
-  moveStock,
-  putAway,
   refreshMainLocation,
-  takeOut,
 } from "@/services/locationService";
 
 type Tx = Prisma.TransactionClient;
@@ -23,6 +20,14 @@ type Tx = Prisma.TransactionClient;
 const PLAN_ID = "default";
 const MOVES_SHOWN = 200;
 const MAX_UNITS = 99_999;
+const MAX_PEOPLE = 20;
+/** How long a box that left stock (a shop order) is still offered for picking at its place. */
+const TO_PICK_DAYS = 14;
+
+/** Who holds the scanner. Several people share one signed-in device, so this is only a name. */
+export interface Worker extends Actor {
+  person?: number | null;
+}
 
 /** "e" + barcode stands for a box that is not linked to a set yet. */
 const UNKNOWN_BOX = /^e(\d{8,14})$/;
@@ -161,7 +166,7 @@ export async function getHouseCatalog() {
         t: v.product.name + (label ? ` (${label})` : ""),
         set: v.product.setNumber,
         e: s?.price ?? 0,
-        d: s ? (s.quantity > 0 ? 1 : 0) : null,
+        shop: s?.quantity ?? null,
         img: v.product.imageUrl ?? s?.imageUrl ?? null,
         url: s?.storeUrl ?? null,
       };
@@ -207,14 +212,17 @@ async function barcodeMap(db: Tx | typeof prisma): Promise<Record<string, string
 
 /** Everything that changes while people work. */
 export async function getHouseState() {
-  const [placements, unknown, locations, balances, moves, plan, codes] = await Promise.all([
+  const [placements, unknown, locations, balances, moves, plan, codes, people, reservations, toPick] = await Promise.all([
     prisma.stockPlacement.findMany({ select: { productVariantId: true, quantity: true, location: { select: { name: true } } } }),
     prisma.unknownBoxCount.findMany({ include: { location: { select: { name: true } } } }),
-    prisma.stockLocation.findMany({ select: { name: true, notes: true, maxUnits: true, verified: true, countedAt: true } }),
+    prisma.stockLocation.findMany({ select: { name: true, notes: true, maxUnits: true, verified: true, countedAt: true, countedBy: true } }),
     prisma.inventoryBalance.groupBy({ by: ["productVariantId"], _sum: { quantity: true } }),
     prisma.placementMove.findMany({ orderBy: { createdAt: "desc" }, take: MOVES_SHOWN }),
     prisma.housePlan.findUnique({ where: { id: PLAN_ID }, select: { countStartedAt: true } }),
     barcodeMap(prisma),
+    prisma.housePerson.findMany(),
+    prisma.stockReservation.findMany({ orderBy: { createdAt: "asc" } }),
+    prisma.placementMove.findMany({ where: stillToPick() }),
   ]);
   return {
     stock: [
@@ -223,9 +231,15 @@ export async function getHouseState() {
     ],
     onHand: Object.fromEntries(balances.filter((b) => (b._sum.quantity ?? 0) > 0).map((b) => [b.productVariantId, b._sum.quantity])),
     places: Object.fromEntries(
-      locations.map((l) => [l.name, { cap: l.maxUnits, nota: l.notes ?? "", ver: l.verified, inv: l.countedAt?.getTime() ?? 0 }])
+      locations.map((l) => [l.name, { cap: l.maxUnits, nota: l.notes ?? "", ver: l.verified, inv: l.countedAt?.getTime() ?? 0, qn: l.countedBy ?? "" }])
     ),
     codes,
+    people: Object.fromEntries(people.map((p) => [p.id, { n: p.name, at: p.lastSeenAt?.getTime() ?? 0, l: p.location ?? "" }])),
+    reservations: reservations.map((r) => ({
+      id: r.id, p: r.productVariantId, n: r.quantity, ref: r.reference, qn: r.personName ?? "", at: r.createdAt.getTime(),
+    })),
+    /** Boxes that stock no longer counts but that still have to be taken from their place. */
+    toPick: toPick.filter((m) => m.picked < m.quantity).map((m) => [m.fromLocation!, m.item, m.quantity - m.picked] as const),
     countStartedAt: plan?.countStartedAt?.getTime() ?? 0,
     moves: moves.map((m) => ({
       id: m.id,
@@ -235,13 +249,22 @@ export async function getHouseState() {
       b: m.toLocation ?? "",
       n: m.quantity,
       an: m.previous,
-      u: m.actorId,
-      un: m.actorName,
+      g: m.groupId ?? "",
+      ref: m.reference ?? "",
+      q: m.personId ?? "",
+      qn: m.personName ?? m.actorName,
       at: m.createdAt.getTime(),
       x: m.undoneAt !== null,
     })),
   };
 }
+
+const stillToPick = () => ({
+  type: "LEFT",
+  undoneAt: null,
+  fromLocation: { not: null },
+  createdAt: { gte: new Date(Date.now() - TO_PICK_DAYS * 86_400_000) },
+});
 
 // ---------- Changing ----------
 
@@ -277,35 +300,183 @@ async function setUnits(tx: Tx, item: string, locationId: string, quantity: numb
   return before;
 }
 
-/** Store (only `to`), take out (only `from`) or move (both). */
-export async function moveBoxes(params: Actor & { item: string; from: string | null; to: string | null; quantity: number }) {
-  const { item, from, to, actorId, actorName } = params;
-  const quantity = checkUnits(params.quantity, 1);
-  const a = from ? await locationByName(prisma, from) : null;
-  const b = to ? await locationByName(prisma, to) : null;
-  if (!a && !b) throw new DomainError("VALIDATION_ERROR", "Choose a location.");
+async function unitsAt(tx: Tx, item: string, locationId: string): Promise<number> {
+  const barcode = unknownBarcode(item);
+  const row = barcode
+    ? await tx.unknownBoxCount.findUnique({ where: { barcode_locationId: { barcode, locationId } } })
+    : await tx.stockPlacement.findUnique({ where: { productVariantId_locationId: { productVariantId: item, locationId } } });
+  return row?.quantity ?? 0;
+}
 
-  if (!unknownBarcode(item)) {
-    const base = { actorId, actorName, productVariantId: item, quantity };
-    if (a && b) await moveStock({ ...base, fromLocationId: a.id, toLocationId: b.id });
-    else if (b) await putAway({ ...base, locationId: b.id });
-    else await takeOut({ ...base, locationId: a!.id });
-    return;
+async function addUnits(tx: Tx, item: string, loc: { id: string; name: string }, delta: number) {
+  const units = (await unitsAt(tx, item, loc.id)) + delta;
+  if (units < 0) throw new DomainError("NONE_LEFT", `Not enough boxes at ${loc.name}.`);
+  await setUnits(tx, item, loc.id, units);
+}
+
+/** Locks all sets up front, always in the same order, so a sale of the same sets cannot block. */
+async function lockItems(tx: Tx, items: string[]) {
+  for (const id of [...new Set(items)].filter((i) => !unknownBarcode(i)).sort()) await lockItem(tx, id);
+}
+
+async function workerName(tx: Tx, person: number | null | undefined) {
+  const p = person ? await tx.housePerson.findUnique({ where: { id: person } }) : null;
+  return { personId: p?.id, personName: p?.name };
+}
+
+async function sawAt(tx: Tx, person: number | undefined, location: string | null | undefined) {
+  if (person && location) await tx.housePerson.updateMany({ where: { id: person }, data: { lastSeenAt: new Date(), location } });
+}
+
+export type WorkType = "STORE" | "ARRIVED" | "TAKE_OUT" | "SALE" | "MOVE" | "SWAP";
+export interface WorkLine {
+  item: string;
+  from: string | null;
+  to: string | null;
+  quantity: number;
+}
+
+/** Which ends a line of each kind of work has. A sale can also be of a box without a place. */
+const ENDS: Record<WorkType, (l: WorkLine) => boolean> = {
+  STORE: (l) => !l.from && !!l.to,
+  ARRIVED: (l) => !l.from && !!l.to,
+  TAKE_OUT: (l) => !!l.from && !l.to,
+  SALE: (l) => !l.to,
+  MOVE: (l) => !!l.from && !!l.to,
+  SWAP: (l) => !!l.from && !!l.to,
+};
+
+/**
+ * Writes one finished task: all lines or none. `id` makes a repeated request harmless.
+ * Stock totals never change. A place may end up with more boxes than the stock says; the Locations
+ * page then lists the difference until the Google Sheet or Receiving has caught up.
+ */
+export async function doWork(params: Worker & { id: string; type: WorkType; lines: WorkLine[]; reference?: string; reservation?: string }) {
+  const { id, type, lines, actorId, actorName } = params;
+  if (!/^[\w-]{8,60}$/.test(id) || !Object.hasOwn(ENDS, type) || !Array.isArray(lines) || lines.length === 0 || lines.length > 500) {
+    throw new DomainError("VALIDATION_ERROR", "Invalid task.");
   }
-  if (a && b && a.id === b.id) throw new DomainError("VALIDATION_ERROR", "It is already at that location.");
+  for (const l of lines) {
+    checkUnits(l?.quantity, 1);
+    if (typeof l.item !== "string" || !ENDS[type](l)) throw new DomainError("VALIDATION_ERROR", "Choose a location.");
+    if (l.from && l.from === l.to) throw new DomainError("VALIDATION_ERROR", "It is already at that location.");
+  }
+  await prisma.$transaction(
+    async (tx) => {
+      await lockCounts(tx);
+      if (await tx.placementMove.findFirst({ where: { groupId: id }, select: { id: true } })) return;
+      await lockItems(tx, lines.map((l) => l.item));
+      const who = await workerName(tx, params.person);
+      const reference = String(params.reference ?? "").trim().slice(0, 80) || undefined;
+      for (const { item, from, to, quantity } of lines) {
+        const a = from ? await locationByName(tx, from) : null;
+        const b = to ? await locationByName(tx, to) : null;
+        const alreadyLeft = type === "SALE" && a ? await pickLeftBoxes(tx, item, a.name, quantity) : 0;
+        if (a) await addUnits(tx, item, a, alreadyLeft - quantity);
+        if (b) await addUnits(tx, item, b, quantity);
+        await logMove(tx, params, { type, item, from: a?.name, to: b?.name, quantity, groupId: id, reference, alreadyLeft, ...who });
+      }
+      if (params.reservation) await lowerReservation(tx, params.reservation, lines.reduce((n, l) => n + l.quantity, 0));
+      const last = lines[lines.length - 1];
+      await sawAt(tx, who.personId, last.to ?? last.from);
+      await tx.auditLog.create({
+        data: {
+          actorType: ActorType.USER,
+          actorId,
+          actorName,
+          action: `HOUSE_${type}`,
+          details: `3D house: ${lines.reduce((n, l) => n + l.quantity, 0)} boxes, ${lines.length} lines${reference ? `, for ${reference}` : ""}${who.personName ? `, by ${who.personName}` : ""}.`,
+        },
+      });
+    },
+    { timeout: 30_000 }
+  );
+}
+
+/**
+ * A shop order can reach the stock before anyone fetches the box; the box is then already off its
+ * place. Taking it marks it as picked instead of removing a second one.
+ */
+async function pickLeftBoxes(tx: Tx, item: string, location: string, quantity: number): Promise<number> {
+  let open = quantity;
+  for (const m of await tx.placementMove.findMany({ where: { ...stillToPick(), item, fromLocation: location }, orderBy: { createdAt: "asc" } })) {
+    const n = Math.min(open, m.quantity - m.picked);
+    if (n > 0) await tx.placementMove.update({ where: { id: m.id }, data: { picked: { increment: n } } });
+    open -= Math.max(0, n);
+  }
+  return quantity - open;
+}
+
+async function returnLeftBoxes(tx: Tx, item: string, location: string, quantity: number) {
+  let open = quantity;
+  for (const m of await tx.placementMove.findMany({ where: { type: "LEFT", item, fromLocation: location, picked: { gt: 0 } }, orderBy: { createdAt: "desc" } })) {
+    const n = Math.min(open, m.picked);
+    if (n > 0) await tx.placementMove.update({ where: { id: m.id }, data: { picked: { decrement: n } } });
+    open -= n;
+  }
+}
+
+// ---------- Reservations ----------
+
+/** Holds units for an order. Only a note for the people in the house: stock and shops do not change. */
+export async function reserveBoxes(params: Worker & { id: string; items: [string, number][]; reference: string }) {
+  const reference = String(params.reference ?? "").trim().slice(0, 80);
+  if (!reference) throw new DomainError("VALIDATION_ERROR", "Enter an order number or name.");
+  if (!/^[\w-]{8,60}$/.test(params.id) || !Array.isArray(params.items) || params.items.length === 0 || params.items.length > 500) {
+    throw new DomainError("VALIDATION_ERROR", "Invalid reservation.");
+  }
   await prisma.$transaction(async (tx) => {
     await lockCounts(tx);
-    const units = async (locationId: string) =>
-      (await tx.unknownBoxCount.findUnique({ where: { barcode_locationId: { barcode: unknownBarcode(item)!, locationId } } }))?.quantity ?? 0;
-    if (a) {
-      const left = (await units(a.id)) - quantity;
-      if (left < 0) throw new DomainError("NONE_LEFT", `Not enough boxes at ${a.name}.`);
-      await setUnits(tx, item, a.id, left);
+    if (await tx.placementMove.findFirst({ where: { groupId: params.id }, select: { id: true } })) return;
+    const who = await workerName(tx, params.person);
+    for (const [item, n] of params.items) {
+      const quantity = checkUnits(n, 1);
+      if (!(await tx.productVariant.count({ where: { id: String(item) } }))) throw new DomainError("NOT_FOUND", "Item not found.");
+      await tx.stockReservation.create({ data: { productVariantId: item, quantity, reference, personName: who.personName } });
+      await logMove(tx, params, { type: "RESERVE", item, quantity, reference, groupId: params.id, ...who });
     }
-    if (b) await setUnits(tx, item, b.id, (await units(b.id)) + quantity);
-    await logMove(tx, params, { type: a && b ? "MOVE" : b ? "STORE" : "TAKE_OUT", item, from: a?.name, to: b?.name, quantity });
   });
 }
+
+async function lowerReservation(tx: Tx, id: string, quantity: number) {
+  const r = await tx.stockReservation.findUnique({ where: { id } });
+  if (!r) return null; // Handed over or cancelled on another device
+  if (r.quantity > quantity) await tx.stockReservation.update({ where: { id }, data: { quantity: r.quantity - quantity } });
+  else await tx.stockReservation.delete({ where: { id } });
+  return r;
+}
+
+export async function cancelReservation(params: Worker & { id: string }) {
+  await prisma.$transaction(async (tx) => {
+    await lockCounts(tx);
+    const r = await lowerReservation(tx, params.id, MAX_UNITS);
+    if (!r) return;
+    const who = await workerName(tx, params.person);
+    await logMove(tx, params, { type: "CANCEL", item: r.productVariantId, quantity: r.quantity, reference: r.reference, ...who });
+  });
+}
+
+// ---------- People ----------
+
+function checkBadge(id: unknown): number {
+  if (typeof id !== "number" || !Number.isInteger(id) || id < 1 || id > MAX_PEOPLE) throw new DomainError("VALIDATION_ERROR", "Unknown badge.");
+  return id;
+}
+
+/** Gives a badge to someone. An empty name frees the badge; the history keeps the old name. */
+export async function setPerson(params: { id: number; name: string }) {
+  const id = checkBadge(params.id);
+  const name = String(params.name ?? "").trim().slice(0, 40);
+  if (!name) await prisma.housePerson.deleteMany({ where: { id } });
+  else await prisma.housePerson.upsert({ where: { id }, create: { id, name, lastSeenAt: new Date() }, update: { name, lastSeenAt: new Date(), location: null } });
+}
+
+/** Someone starts, goes on or stops working. */
+export async function setPresence(params: { id: number; working: boolean }) {
+  await prisma.housePerson.updateMany({ where: { id: checkBadge(params.id) }, data: { lastSeenAt: params.working ? new Date() : null } });
+}
+
+// ---------- Counting ----------
 
 /** Counts are written one after another, so two devices cannot mix their results. */
 const lockCounts = (tx: Tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('stock-count'))`;
@@ -314,13 +485,14 @@ const lockCounts = (tx: Tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hasht
  * What was counted replaces what was registered, also when the stock says there are fewer boxes: the
  * difference then shows on the Locations page. With `whole`, everything not in the list is gone.
  */
-export async function countPlace(params: Actor & { location: string; items: [string, number][]; whole: boolean }) {
+export async function countPlace(params: Worker & { location: string; items: [string, number][]; whole: boolean }) {
   if (!Array.isArray(params.items) || params.items.length > 2000) throw new DomainError("VALIDATION_ERROR", "Invalid count.");
   await prisma.$transaction(
     async (tx) => {
       await lockCounts(tx);
       const loc = await locationByName(tx, params.location);
       const codes = await barcodeMap(tx);
+      const who = await workerName(tx, params.person);
       const target = new Map<string, number>();
       for (const [raw, n] of params.items) {
         if (typeof raw !== "string") throw new DomainError("VALIDATION_ERROR", "Invalid count.");
@@ -340,9 +512,10 @@ export async function countPlace(params: Actor & { location: string; items: [str
       // Always the same order, so it cannot block on a sale that touches the same items.
       for (const [item, quantity] of [...target].sort(([x], [y]) => (x < y ? -1 : 1))) {
         const previous = await setUnits(tx, item, loc.id, quantity);
-        if (previous !== quantity) await logMove(tx, params, { type: "COUNT", item, from: loc.name, to: loc.name, quantity, previous });
+        if (previous !== quantity) await logMove(tx, params, { type: "COUNT", item, from: loc.name, to: loc.name, quantity, previous, ...who });
       }
-      if (params.whole) await tx.stockLocation.update({ where: { id: loc.id }, data: { countedAt: new Date() } });
+      if (params.whole) await tx.stockLocation.update({ where: { id: loc.id }, data: { countedAt: new Date(), countedBy: who.personName ?? null } });
+      await sawAt(tx, who.personId, loc.name);
     },
     { timeout: 30_000 }
   );
@@ -419,33 +592,32 @@ export async function createItem(params: Actor & { name: string; setNumber: stri
   });
 }
 
+/** Undoes a move, together with everything done in the same task. */
 export async function undoMove(params: Actor & { id: string }) {
-  await prisma.$transaction(async (tx) => {
-    await lockCounts(tx);
-    const m = await tx.placementMove.findUnique({ where: { id: params.id } });
-    if (!m || m.undoneAt || m.type === "LEFT") throw new DomainError("NOT_FOUND", "This cannot be undone.");
-    const units = async (name: string) => {
-      const loc = await locationByName(tx, name);
-      const barcode = unknownBarcode(m.item);
-      const n = barcode
-        ? (await tx.unknownBoxCount.findUnique({ where: { barcode_locationId: { barcode, locationId: loc.id } } }))?.quantity
-        : (await lockItem(tx, m.item)).places.find((p) => p.locationId === loc.id)?.quantity;
-      return { loc, n: n ?? 0 };
-    };
-    if (m.type === "COUNT") {
-      const { loc, n } = await units(m.fromLocation!);
-      await setUnits(tx, m.item, loc.id, Math.max(0, n - m.quantity + (m.previous ?? 0)));
-    } else {
-      if (m.toLocation) {
-        const { loc, n } = await units(m.toLocation);
-        if (n < m.quantity) throw new DomainError("NONE_LEFT", `Not enough boxes at ${loc.name}.`);
-        await setUnits(tx, m.item, loc.id, n - m.quantity);
+  await prisma.$transaction(
+    async (tx) => {
+      await lockCounts(tx);
+      const m = await tx.placementMove.findUnique({ where: { id: params.id } });
+      if (!m || m.undoneAt || ["LEFT", "RESERVE", "CANCEL"].includes(m.type)) throw new DomainError("NOT_FOUND", "This cannot be undone.");
+      const moves = m.groupId ? await tx.placementMove.findMany({ where: { groupId: m.groupId, undoneAt: null } }) : [m];
+      await lockItems(tx, moves.map((x) => x.item));
+      const place = async (name: string | null) => (name ? locationByName(tx, name) : null);
+      // First everything goes back, then it leaves where it was: in a swap the same set moves both ways.
+      for (const x of moves) {
+        const a = await place(x.fromLocation);
+        if (!a) continue;
+        if (x.type === "COUNT") await setUnits(tx, x.item, a.id, Math.max(0, (await unitsAt(tx, x.item, a.id)) - x.quantity + (x.previous ?? 0)));
+        else {
+          await addUnits(tx, x.item, a, x.quantity - x.alreadyLeft);
+          if (x.alreadyLeft) await returnLeftBoxes(tx, x.item, a.name, x.alreadyLeft);
+        }
       }
-      if (m.fromLocation) {
-        const { loc, n } = await units(m.fromLocation);
-        await setUnits(tx, m.item, loc.id, n + m.quantity);
+      for (const x of moves) {
+        const b = x.type === "COUNT" ? null : await place(x.toLocation);
+        if (b) await addUnits(tx, x.item, b, -x.quantity);
       }
-    }
-    await tx.placementMove.update({ where: { id: m.id }, data: { undoneAt: new Date() } });
-  });
+      await tx.placementMove.updateMany({ where: { id: { in: moves.map((x) => x.id) } }, data: { undoneAt: new Date() } });
+    },
+    { timeout: 30_000 }
+  );
 }

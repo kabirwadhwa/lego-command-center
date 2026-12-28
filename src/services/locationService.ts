@@ -104,25 +104,29 @@ export async function changePlacement(tx: Tx, item: ScannedItem, locationId: str
   }
 }
 
-export type MoveType = "STORE" | "TAKE_OUT" | "MOVE" | "COUNT" | "LEFT";
+export type MoveType = "STORE" | "ARRIVED" | "TAKE_OUT" | "SALE" | "MOVE" | "SWAP" | "COUNT" | "RESERVE" | "CANCEL" | "LEFT";
 
 /** History shown in the 3D house. */
 export async function logMove(
   tx: Tx,
   actor: Actor,
-  move: { type: MoveType; item: string; from?: string; to?: string; quantity: number; previous?: number }
+  move: {
+    type: MoveType;
+    item: string;
+    from?: string;
+    to?: string;
+    quantity: number;
+    previous?: number;
+    groupId?: string;
+    reference?: string;
+    alreadyLeft?: number;
+    personId?: number;
+    personName?: string;
+  }
 ) {
+  const { from, to, ...rest } = move;
   await tx.placementMove.create({
-    data: {
-      type: move.type,
-      item: move.item,
-      fromLocation: move.from,
-      toLocation: move.to,
-      quantity: move.quantity,
-      previous: move.previous,
-      actorId: actor.actorId,
-      actorName: actor.actorName,
-    },
+    data: { ...rest, fromLocation: from, toLocation: to, actorId: actor.actorId, actorName: actor.actorName },
   });
 }
 

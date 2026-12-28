@@ -50,7 +50,7 @@ describe("bol helpers", () => {
   it("writes a short message", () => {
     expect(newOrderMessage(order())).toEqual({
       title: "New bol order: €100.00",
-      body: "2x LEGO bol test set · deliver by Tue 29 Dec",
+      body: "2x LEGO bol test set · deliver by 29/12/2026",
       tag: "bol-order-BOLT-1",
     });
     expect(newOrderMessage(order({}, { fulfilment: { method: "FBB" } })).body).toContain("bol ships it");

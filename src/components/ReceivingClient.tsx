@@ -8,6 +8,7 @@ import {
   linkBarcodeAndReceiveAction,
 } from "@/app/actions/receivingActions";
 import { beep } from "@/lib/beep";
+import { formatDate, formatDateTime, formatTime } from "@/lib/dates";
 
 interface Row {
   id: string;
@@ -58,7 +59,7 @@ export default function ReceivingClient({
   }, []);
 
   const push = (e: Omit<LogEntry, "at">) =>
-    setLog((l) => [{ ...e, at: new Date().toLocaleTimeString() }, ...l].slice(0, 20));
+    setLog((l) => [{ ...e, at: formatTime(new Date()) }, ...l].slice(0, 20));
 
   const onScan = (raw: string) => {
     const value = raw.trim();
@@ -241,7 +242,7 @@ export default function ReceivingClient({
                     </td>
                     <td className="py-3 px-3">
                       {r.supplier}
-                      <span className="block text-[10px] text-slate-400">{new Date(r.purchaseDate).toLocaleDateString()}</span>
+                      <span className="block text-[10px] text-slate-400">{formatDate(r.purchaseDate)}</span>
                     </td>
                     <td className="py-3 px-3">
                       <span
@@ -305,7 +306,7 @@ export default function ReceivingClient({
                   {r.setNumber} · {r.name} <span className="text-slate-400">({r.account})</span>
                 </span>
                 <span className="text-slate-400">
-                  {r.received}/{r.quantity} · {r.lastReceivedAt && new Date(r.lastReceivedAt).toLocaleString()}
+                  {r.received}/{r.quantity} · {r.lastReceivedAt && formatDateTime(r.lastReceivedAt)}
                 </span>
               </div>
             ))

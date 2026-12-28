@@ -14,6 +14,7 @@ import { ActorType, AlertSeverity, AlertType, InventoryTransactionType, Marketpl
 import prisma from "@/lib/prisma";
 import { settlePlacements } from "@/services/locationService";
 import { sendPush } from "@/services/notifications/pushService";
+import { formatDate } from "@/lib/dates";
 
 type Tx = Prisma.TransactionClient;
 
@@ -243,7 +244,7 @@ export async function catchUpShopifySales(before: Date): Promise<StockProblem[]>
       const { problems } = await applyShopifyStockChanges(
         tx,
         sold.map((s) => ({ productVariantId: s.productVariantId, from: s._sum.quantity ?? 0, to: 0 })),
-        `Shopify sales from ${day.format(marker.lastSyncAt)} to ${day.format(until)} that the Google Sheet does not have`
+        `Shopify sales from ${formatDate(marker.lastSyncAt)} to ${formatDate(until)} that the Google Sheet does not have`
       );
       await tx.integrationSync.delete({ where: { id: CATCH_UP_ID } });
       return problems;
@@ -267,8 +268,6 @@ export interface StockProblem {
   productVariantId: string;
   text: string;
 }
-
-const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "Europe/Brussels" });
 
 /**
  * Compares Shopify, the sheet and the tool, keeps one open alert per set and closes alerts that
@@ -298,7 +297,7 @@ export async function checkStockDiscrepancies(problems: StockProblem[] = []): Pr
   const behind = pending.filter((p) => sheet?.lastStatus === "OK" && sheet.lastSyncAt && sheet.lastSyncAt.getTime() - p.since.getTime() > SHEET_GRACE_MS);
   if (behind.length <= MAX_BEHIND) {
     for (const p of behind) {
-      add(p.productVariantId, `Sales or changes of ${p.units > 0 ? "+" : ""}${p.units} since ${day.format(p.since)}, but the Google Sheet still has the old number.`);
+      add(p.productVariantId, `Sales or changes of ${p.units > 0 ? "+" : ""}${p.units} since ${formatDate(p.since)}, but the Google Sheet still has the old number.`);
     }
   }
 

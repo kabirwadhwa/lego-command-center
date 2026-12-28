@@ -5,6 +5,7 @@ import { Calendar } from "lucide-react";
 import Link from "next/link";
 import { SALE_WITH_ITEMS, costKnown, saleFigures, toPerfSale } from "@/services/performance/salesPerformance";
 import { loadCostLots } from "@/services/performance/lotCosts";
+import { formatDate } from "@/lib/dates";
 
 const PER_PAGE = 50;
 
@@ -98,7 +99,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
                       <div className="flex items-center gap-4 text-[10px] text-slate-400 uppercase tracking-wide">
                         <span className="flex items-center gap-1 font-semibold">
                           <Calendar className="w-3.5 h-3.5" />
-                          {new Date(sale.saleDate).toLocaleDateString()}
+                          {formatDate(sale.saleDate)}
                         </span>
                         <span>• Status: {sale.status}</span>
                       </div>

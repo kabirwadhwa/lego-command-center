@@ -15,6 +15,7 @@ import {
   ChevronRight,
   TrendingDown,
 } from "lucide-react";
+import { formatDate, formatDateTime } from "@/lib/dates";
 
 export default async function VariantDetailPage({
   params,
@@ -331,7 +332,7 @@ export default async function VariantDetailPage({
                         </span>
                       )}
                       <span className="text-[10px] text-slate-500 font-medium mt-0.5 block">
-                        {new Date(tx.createdAt).toLocaleDateString()}
+                        {formatDate(tx.createdAt)}
                       </span>
                     </div>
                   </div>
@@ -448,7 +449,7 @@ export default async function VariantDetailPage({
                     {catawikiListing.catawikiAuctionEnd && (
                       <div className="flex justify-between text-amber-600 font-bold">
                         <span>Closes:</span>
-                        <span>{new Date(catawikiListing.catawikiAuctionEnd).toLocaleString()}</span>
+                        <span>{formatDateTime(catawikiListing.catawikiAuctionEnd)}</span>
                       </div>
                     )}
                   </div>

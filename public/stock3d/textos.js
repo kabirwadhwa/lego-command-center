@@ -117,3 +117,5 @@ let IDI=(()=>{try{return localStorage.bwIdioma}catch{}})()||(/^(es|nl)/.exec(nav
 const t=(k,...a)=>{let s=TX[k][{es:0,nl:1,en:2}[IDI]];a.forEach((v,i)=>s=s.replace('{'+i+'}',v));return s};
 const hab=r=>IDI==='en'?r:(HAB[r]||[r,r])[IDI==='es'?0:1],tipo=r=>IDI==='en'?r:(TIPO[r]||[r,r])[IDI==='es'?0:1];
 const LOC=()=>({es:'es-ES',nl:'nl-BE',en:'en-GB'}[IDI]);
+const dia=d=>new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',year:'numeric'}).format(d); // always dd/mm/yyyy
+const diaH=d=>dia(d)+' '+new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit'}).format(d);

@@ -12,6 +12,7 @@ import {
   sendTestAlertAction,
   sendDigestNowAction,
 } from "@/app/actions/radarActions";
+import { datesInText } from "@/lib/dates";
 
 export interface RadarSetRow {
   setNumber: string;
@@ -404,7 +405,7 @@ export default function RadarPanel({ state, canEdit }: { state: RadarState; canE
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-slate-300">
                     {x.status ? STATUS_LABEL[x.status] ?? x.status : DASH}
-                    {x.retirementDate ? <span className="block text-[10px] text-slate-500">{x.retirementDate.slice(0, 10)}</span> : null}
+                    {x.retirementDate ? <span className="block text-[10px] text-slate-500">{datesInText(x.retirementDate)}</span> : null}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-slate-300">
                     {eur(x.rrp)} → {eur(x.valueNew)}

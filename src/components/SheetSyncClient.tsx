@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { RefreshCw, Upload, CheckCircle2, AlertTriangle, Link2 } from "lucide-react";
 import { saveSheetSyncConfigAction, runSheetSyncAction, importWorkbookRowsAction, importSheetSalesAction } from "@/app/actions/sheetSyncActions";
 import type { SyncSummary } from "@/services/sheetSync/applySync";
+import { formatDateTime } from "@/lib/dates";
 
 type Cell = string | number | boolean | null;
 
@@ -116,7 +117,7 @@ export default function SheetSyncClient({
           <div>
             <div className="text-sm font-bold text-slate-900 dark:text-white">Sheet → tool mirror</div>
             <div className="text-[11px] text-slate-500 font-medium">
-              Last sync: {lastSyncAt ? new Date(lastSyncAt).toLocaleString() : "never"}
+              Last sync: {lastSyncAt ? formatDateTime(lastSyncAt) : "never"}
               {lastStatus && lastStatus !== "OK" && <span className="text-red-600"> · {lastStatus}</span>}
             </div>
           </div>

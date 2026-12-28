@@ -5,6 +5,7 @@ import * as XLSX from "xlsx";
 import { analyzeLotAction, catalogUsageAction, type CatalogUsageResult } from "@/app/actions/pricingActions";
 import type { LotAnalysis, LotAnalysisRow, LotInputRow } from "@/services/pricing/lotAnalysisService";
 import { parseFreeText, parseSheetRows, type ParsedBulkInput } from "@/services/pricing/bulkInputParser";
+import { datesInText, formatDate, formatDateTime } from "@/lib/dates";
 
 /* ------------------------------------------------------------------ */
 /* Display helpers                                                     */
@@ -101,7 +102,7 @@ function exportToExcel(analysis: LotAnalysis): void {
 
   const summary: Array<[string, string | number]> = [
     ["LEGO lot analysis", ""],
-    ["Generated", new Date(analysis.generatedAt).toLocaleString("en-GB")],
+    ["Generated", formatDateTime(analysis.generatedAt)],
     ["Currency", t.currency],
     ["", ""],
     ["Sets", t.setCount],
@@ -181,8 +182,8 @@ function exportToExcel(analysis: LotAnalysis): void {
     r.owned,
     CONDITION_LABEL[r.condition],
     r.rrpBasis === "FREE_PROMOTIONAL" ? "Free (GWP)" : r.rrp ?? "",
-    r.releaseDate ?? "",
-    r.retirementDate ?? "",
+    datesInText(r.releaseDate ?? ""),
+    datesInText(r.retirementDate ?? ""),
     STATUS_LABEL[r.status] ?? r.status,
     r.currentValueNew ?? "",
     r.usedValue ?? "",
@@ -197,8 +198,8 @@ function exportToExcel(analysis: LotAnalysis): void {
     r.annualGrowthPct ?? "",
     r.profitVsPaid ?? "",
     r.valueBasis,
-    r.fetchedAt ? r.fetchedAt.slice(0, 10) : "",
-    r.notes.join(" | "),
+    r.fetchedAt ? formatDate(r.fetchedAt) : "",
+    datesInText(r.notes.join(" | ")),
     r.sourceUrl ?? "",
   ]);
 
@@ -221,7 +222,7 @@ function exportToExcel(analysis: LotAnalysis): void {
   XLSX.utils.book_append_sheet(wb, wsSummary, "Summary");
   XLSX.utils.book_append_sheet(wb, wsRows, "Items");
 
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = formatDate(new Date()).replaceAll("/", "-");
   XLSX.writeFile(wb, `lego-lot-analysis-${stamp}.xlsx`);
 }
 
@@ -600,8 +601,8 @@ export default function LotAnalyzer() {
                       <td className="px-3 py-2 font-medium text-slate-200">{r.owned}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-slate-300">{CONDITION_LABEL[r.condition]}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-slate-300">{rrpCell(r)}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-slate-400">{r.releaseDate ?? DASH}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-slate-400">{r.retirementDate ?? DASH}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-slate-400">{r.releaseDate ? datesInText(r.releaseDate) : DASH}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-slate-400">{r.retirementDate ? datesInText(r.retirementDate) : DASH}</td>
                       <td className="whitespace-nowrap px-3 py-2">
                         <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ${STATUS_CLASS[r.status]}`}>
                           {STATUS_LABEL[r.status] ?? r.status}
@@ -677,7 +678,7 @@ export default function LotAnalyzer() {
                       <li key={`${r.setNumber}-note-${i}`}>
                         <span className="font-mono text-slate-300">{r.setNumber}</span>{" "}
                         {r.name ? <span className="text-slate-500">{r.name} — </span> : null}
-                        {r.notes.join("; ")}
+                        {datesInText(r.notes.join("; "))}
                       </li>
                     ))}
                 </ul>

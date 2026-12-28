@@ -6,6 +6,7 @@ import { AlertTriangle, CheckCircle2, MapPin, ScanBarcode, X } from "lucide-reac
 import { linkBarcodeAction, lookupScanAction, moveStockAction, putAwayAction, takeOutAction } from "@/app/actions/locationActions";
 import type { ScannedItem } from "@/services/locationService";
 import { beep } from "@/lib/beep";
+import { formatTime } from "@/lib/dates";
 
 type Mode = "FIND" | "PUT" | "MOVE" | "TAKE";
 interface Loc {
@@ -77,7 +78,7 @@ export default function LocationScanner({ canEdit }: { canEdit: boolean }) {
 
   const say = (ok: boolean, text: string) => {
     beep(ok);
-    setLog((l) => [{ ok, text, at: new Date().toLocaleTimeString() }, ...l].slice(0, 30));
+    setLog((l) => [{ ok, text, at: formatTime(new Date()) }, ...l].slice(0, 30));
   };
 
   const enqueue = (job: () => Promise<void>) => {

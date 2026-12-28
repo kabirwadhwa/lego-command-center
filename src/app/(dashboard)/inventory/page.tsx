@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import StockTabs from "@/components/StockTabs";
+import { CatawikiCheckbox } from "@/components/CatawikiSelection";
 import { after } from "next/server";
 import { maybeAutoSync } from "@/services/sheetSync/autoSync";
 import { summarizeByLocation } from "@/lib/locationSummary";
@@ -17,6 +18,7 @@ import {
   AlertCircle,
   AlertTriangle,
 } from "lucide-react";
+import { formatDate, formatDateTime } from "@/lib/dates";
 
 export default async function InventoryPage({
   searchParams,
@@ -147,6 +149,7 @@ export default async function InventoryPage({
         where: { status: "ACTIVE" },
         take: 1,
       },
+      auctionPick: true,
     },
     orderBy: orderByClause,
     skip: (page - 1) * pageSize,
@@ -154,7 +157,7 @@ export default async function InventoryPage({
   });
 
   // Stock by location, split Company / Personal
-  const [stockedVariants, locationList, incoming] = await Promise.all([
+  const [stockedVariants, locationList, incoming, catawikiCount] = await Promise.all([
     prisma.productVariant.findMany({
       where: { status: "ACTIVE", balances: { some: { quantity: { gt: 0 } } } },
       select: {
@@ -168,6 +171,7 @@ export default async function InventoryPage({
       where: { purchase: { status: { in: ["PENDING", "PARTIALLY_RECEIVED"] } } },
       select: { quantity: true, receivedQuantity: true },
     }),
+    prisma.catawikiSelection.count(),
   ]);
   const { byLocation, totals } = summarizeByLocation(stockedVariants);
   const incomingUnits = incoming.reduce((n, i) => n + Math.max(0, i.quantity - i.receivedQuantity), 0);
@@ -259,12 +263,12 @@ export default async function InventoryPage({
             </Link>
             <Link
               href="/inventory/sheet-sync"
-              title={sheetCfg?.lastSyncAt ? `Last sync ${sheetCfg.lastSyncAt.toLocaleString()}` : "Not synced yet"}
+              title={sheetCfg?.lastSyncAt ? `Last sync ${formatDateTime(sheetCfg.lastSyncAt)}` : "Not synced yet"}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-white border border-emerald-300 text-emerald-700 dark:bg-slate-900 hover:bg-emerald-50 rounded-lg shadow-sm transition-colors"
             >
               <span>Google Sheet sync</span>
               <span className="font-medium text-[10px] opacity-70">
-                {sheetCfg?.lastSyncAt ? sheetCfg.lastSyncAt.toLocaleDateString() : "off"}
+                {sheetCfg?.lastSyncAt ? formatDate(sheetCfg.lastSyncAt) : "off"}
               </span>
             </Link>
             <Link
@@ -278,7 +282,7 @@ export default async function InventoryPage({
         )}
       </div>
 
-      <StockTabs pendingCount={incoming.filter((i) => i.receivedQuantity < i.quantity).length} />
+      <StockTabs pendingCount={incoming.filter((i) => i.receivedQuantity < i.quantity).length} catawikiCount={catawikiCount} />
 
       {/* Stock overview by location */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs font-semibold">
@@ -398,6 +402,7 @@ export default async function InventoryPage({
                   <ArrowUpDown className="w-3 h-3" />
                 </Link>
               </th>
+              <th className="py-3.5 px-4 text-center">For Catawiki</th>
               <th className="py-3.5 px-4">Condition</th>
               <th className="py-3.5 px-4">Location</th>
               <th className="py-3.5 px-4 text-center">Company</th>
@@ -412,7 +417,7 @@ export default async function InventoryPage({
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300">
             {variants.length === 0 ? (
               <tr>
-                <td colSpan={11} className="py-12 text-center text-slate-400 font-semibold select-none">
+                <td colSpan={12} className="py-12 text-center text-slate-400 font-semibold select-none">
                   No inventory items match your current filters.
                 </td>
               </tr>
@@ -452,6 +457,14 @@ export default async function InventoryPage({
                           Theme: {v.product.theme} • SKU: {v.sku}
                         </span>
                       </Link>
+                    </td>
+                    <td className="py-4 px-4 text-center">
+                      <CatawikiCheckbox
+                        variantId={v.id}
+                        name={`${v.product.setNumber} ${v.product.name}`}
+                        selected={!!v.auctionPick}
+                        disabled={!canEdit || (totQty === 0 && !v.auctionPick)}
+                      />
                     </td>
                     <td className="py-4 px-4">
                       <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold tracking-wide select-none ${

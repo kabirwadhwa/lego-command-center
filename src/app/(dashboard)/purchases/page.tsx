@@ -5,6 +5,7 @@ import PurchaseForm from "@/components/PurchaseForm";
 import StockTabs from "@/components/StockTabs";
 import Link from "next/link";
 import { ShoppingBag, Calendar } from "lucide-react";
+import { formatDate } from "@/lib/dates";
 
 export default async function PurchasesPage() {
   const user = await getCurrentUser();
@@ -96,7 +97,7 @@ export default async function PurchasesPage() {
                         <div className="flex items-center gap-4 text-[10px] text-slate-400 uppercase tracking-wide">
                           <span className="flex items-center gap-1">
                             <Calendar className="w-3.5 h-3.5" />
-                            {new Date(pur.purchaseDate).toLocaleDateString()}
+                            {formatDate(pur.purchaseDate)}
                           </span>
                           <span className="flex items-center gap-1">
                             <ShoppingBag className="w-3.5 h-3.5" />

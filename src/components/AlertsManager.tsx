@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AlertType, AlertSeverity } from "@prisma/client";
 import { closeStockAlertAction, resolveUnmatchedSkuAction } from "@/app/actions/marketplaceActions";
+import { datesInText, formatDateTime } from "@/lib/dates";
 
 interface AlertConfig {
   id: string;
@@ -138,7 +139,7 @@ export default function AlertsManager({ initialAlerts, catalogVariants }: Alerts
                         {a.type.replaceAll("_", " ")}
                       </span>
                       <span className="text-slate-400 text-[10px] font-medium">
-                        {new Date(a.createdAt).toLocaleString()}
+                        {formatDateTime(a.createdAt)}
                       </span>
                     </div>
 
@@ -150,7 +151,7 @@ export default function AlertsManager({ initialAlerts, catalogVariants }: Alerts
                         <p className="text-slate-400 text-[11px] leading-relaxed">{details.details}</p>
                       </div>
                     ) : (
-                      <p className="text-slate-100 text-xs font-semibold leading-relaxed">{a.message}</p>
+                      <p className="text-slate-100 text-xs font-semibold leading-relaxed">{datesInText(a.message)}</p>
                     )}
                   </div>
 

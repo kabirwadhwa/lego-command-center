@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { MarketplaceType } from "@prisma/client";
 import { saveMarketplaceConfigAction, disconnectMarketplaceAction, testMarketplaceConnectionAction } from "@/app/actions/marketplaceActions";
+import { formatDateTime } from "@/lib/dates";
 
 interface MarketplaceConfig {
   id: MarketplaceType;
@@ -198,7 +199,7 @@ export default function MarketplaceManager({ initialMarketplaces }: MarketplaceM
                         <div>
                           <span className="text-slate-400 block font-medium">Last Sync Run</span>
                           <span className="text-white font-semibold mt-0.5 block">
-                            {m.lastSyncedAt ? new Date(m.lastSyncedAt).toLocaleString() : "Never"}
+                            {m.lastSyncedAt ? formatDateTime(m.lastSyncedAt) : "Never"}
                           </span>
                         </div>
                       </div>

@@ -110,7 +110,7 @@ historial(){
   if(pega!==null)return importar();
   const MT=DB.s.mov,quienes=[...new Set(MT.filter(m=>m.tp!=='ido').map(m=>m.qn).filter(Boolean))],M=filQ&&quienes.includes(filQ)?MT.filter(m=>m.qn===filQ):MT;$('cuerpo').innerHTML=`<h2>${t('historial')}</h2><div class="acc"><button class="sec" data-a="pegar">${t('pegar')}</button>${desc?`<button class="sec" data-a="csv">${t('exportar')}</button>`:''}<button class="sec" data-a="copiar">${t('copiar')}</button>${DB.modo==='ejemplo'?'':`<button class="sec" data-a="ejemplo">${t('verEj')}</button>`}</div>${quienes.length>1?`<div class="chips"><button data-fq="" aria-pressed="${!filQ}">${t('todos')}</button>${quienes.map(n=>`<button data-fq="${h(n)}" aria-pressed="${filQ===n}">${h(n)}</button>`).join('')}</div>`:''}`+
   (M.length?M.map(m=>{const p=DB.prod(String(m.p)),v=m.tp==='recuento'?`${m.a}: ${m.an} → ${m.n}`:[m.a,m.b].filter(Boolean).join(' → ')+(m.via&&m.via!=='ONLINE'?` · ${t(VIAS.find(x=>x[0]===m.via)[1])}`:'')+(m.ref?` · ${m.ref}`:''),d=new Date(m.at);
-    return`<div class="lin"${m.x?' style="opacity:.55"':''}>${foto(p)}<span><b>${TX[m.tp]?t(m.tp):''}${m.tp==='recuento'?'':' '+num(m.n)} · ${nomP(p)}</b><small>${h(v)}</small><small>${isNaN(d)?'':d.toLocaleString(LOC(),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}${m.qn&&m.tp!=='ido'?` · <b class="qn">${h(m.qn)}</b>`:''}</small></span>${m.x?`<small>${t('deshecho')}</small>`:['reserva','anulada','ido'].includes(m.tp)?'<span></span>':`<button class="sec" data-un="${h(m.id)}">${t('deshacer')}</button>`}</div>`}).join(''):`<div class="nota">${t('hisV')}</div>`);
+    return`<div class="lin"${m.x?' style="opacity:.55"':''}>${foto(p)}<span><b>${TX[m.tp]?t(m.tp):''}${m.tp==='recuento'?'':' '+num(m.n)} · ${nomP(p)}</b><small>${h(v)}</small><small>${isNaN(d)?'':diaH(d)}${m.qn&&m.tp!=='ido'?` · <b class="qn">${h(m.qn)}</b>`:''}</small></span>${m.x?`<small>${t('deshecho')}</small>`:['reserva','anulada','ido'].includes(m.tp)?'<span></span>':`<button class="sec" data-un="${h(m.id)}">${t('deshacer')}</button>`}</div>`}).join(''):`<div class="nota">${t('hisV')}</div>`);
 }};
 let tcod;const filaLoc=i=>{const n=uds(i),c=cap(i);return`<button class="fila" data-l="${i}"><i class="pto ${L(i).est}"></i><span><b>${i}</b><small>${tipo(L(i).tipo)} · ${t(ESTN[L(i).est])}${verif(i)?' · ?':''}</small></span><em${lleno(i)?' class="mal2"':''}>${n?num(n)+(c?' / '+num(c):''):`<span class="s" style="font-weight:400">${t('vacioS')}</span>`}</em></button>`};
 const filaP=(p,at='data-p')=>{const n=DB.tot(p.id);return`<button type="button" class="fila" ${at}="${h(p.id)}">${foto(p)}<span><b>${nomP(p)}</b><small>${p.e?p.e.toLocaleString(LOC(),{style:'currency',currency:'EUR'}):''}</small></span><em>${n?num(n)+' '+t('ud'):''}</em></button>`};
@@ -126,17 +126,17 @@ function listaP(){
     const D=F(T.filter(p=>Object.hasOwn(DB.tn.q,p.id))).map(p=>({p,d:DB.tot(p.id)-Math.max(0,DB.tn.q[p.id])})),H=Object.keys(locs()),k=H.filter(hecho).length;
     const li=(a,max)=>a.slice(0,max).map(({p})=>filaP(p).replace(/<em>.*?<\/em>/,`<em>${num(DB.tot(p.id))} / ${num(Math.max(0,DB.tn.q[p.id]))}</em>`)).join('')+(a.length>max?`<p class="s" style="margin-top:12px">${t('mas',num(a.length-max))}</p>`:'');
     const me=D.filter(x=>x.d<0).sort((a,b)=>a.d-b.d),ma=D.filter(x=>x.d>0).sort((a,b)=>b.d-a.d);
-    o=`<p class="s">${t('fechaT',new Date(DB.tn.at).toLocaleString(LOC(),{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}))}</p>${k<H.length?`<div class="nota">${t('difEn',k,H.length)}</div>`:''}<h3>${t('difMenos')} (${num(me.length)})</h3>${li(me,40)}<h3>${t('difMas')} (${num(ma.length)})</h3>${li(ma,40)}`;
+    o=`<p class="s">${t('fechaT',diaH(new Date(DB.tn.at)))}</p>${k<H.length?`<div class="nota">${t('difEn',k,H.length)}</div>`:''}<h3>${t('difMenos')} (${num(me.length)})</h3>${li(me,40)}<h3>${t('difMas')} (${num(ma.length)})</h3>${li(ma,40)}`;
   }else if(filtro==='dif'){
     const a=F(T.filter(p=>p.shop&&!DB.total(p.id))),b=F(T.filter(p=>p.shop===0&&DB.total(p.id)));
-    o=`<p class="s">${t('fechaT',new Date(DB.fecha||Date.now()).toLocaleDateString(LOC(),{day:'numeric',month:'long',year:'numeric'}))}</p><h3>${t('difA')} (${b.length})</h3>${pon(b,30)}<h3>${t('difT')} (${a.length})</h3>${pon(a,40)}`;
+    o=`<p class="s">${t('fechaT',dia(new Date(DB.fecha||Date.now())))}</p><h3>${t('difA')} (${b.length})</h3>${pon(b,30)}<h3>${t('difT')} (${a.length})</h3>${pon(a,40)}`;
   }else{const l=F(filtro==='casa'?T.filter(p=>DB.total(p.id)):T);o=l.length?pon(l):`<div class="nota">${t('nada')}</div>`}
   $('lp').innerHTML=o+`<div class="acc"><button class="sec" data-a="nuevo">${t('nuevoP')}</button></div>`;
 }
 const atras=()=>`<button class="volver" data-a="volver">${t('volver')}</button>`;
 function fichaLoc(id){
   const l=L(id),c=DB.de(id).sort((a,b)=>b[1]-a[1]),a=DB.s.lug[id]||{};
-  $('cuerpo').innerHTML=atras()+`<h2>${id}</h2><p class="s"><i class="pto ${l.est}" style="display:inline-block;vertical-align:-2px;margin-right:6px"></i>${t(ESTN[l.est])} · ${tipo(l.tipo)} · ${donde(id)}</p>${a.nota?`<p>${h(a.nota)}</p>`:''}${a.inv?`<p class="s">${t('contadoP',new Date(a.inv).toLocaleDateString(LOC(),{day:'numeric',month:'short',year:'numeric'}))}${a.qn?' · '+h(a.qn):''}</p>`:''}
+  $('cuerpo').innerHTML=atras()+`<h2>${id}</h2><p class="s"><i class="pto ${l.est}" style="display:inline-block;vertical-align:-2px;margin-right:6px"></i>${t(ESTN[l.est])} · ${tipo(l.tipo)} · ${donde(id)}</p>${a.nota?`<p>${h(a.nota)}</p>`:''}${a.inv?`<p class="s">${t('contadoP',dia(new Date(a.inv)))}${a.qn?' · '+h(a.qn):''}</p>`:''}
   <p class="big">${num(uds(id))} <small>${a.cap?'/ '+num(a.cap)+' ':''}${t('unidades')}</small></p>
   ${c.map(([p,n])=>{const q=DB.prod(p);return`<div class="lin">${foto(q)}<button type="button" data-p="${h(p)}"><b>${nomP(q)}</b></button>${paso(n,'l',id+'~'+p)}</div>`}).join('')||`<div class="nota">${t('vacioS')}</div>`}
   <label class="l" for="ba">${t('anadir')}<input type="search" id="ba" placeholder="${t('buscaP')}" autocomplete="off" value="${h(fSug)}"></label><div class="sug" id="sa"></div>
@@ -275,7 +275,7 @@ let pedVia='';
 function menu(){
   const T=(k,ancho)=>`<button type="button" class="tarea ${COLG[k]}${ancho?' ancho':''}" data-m="${k}"><b>${t('m_'+k)}</b><small>${t('d_'+k)}</small></button>`,sn=DB.sinLista().reduce((a,x)=>a+x[1],0),R=DB.s.res;
   return`<h2>${t('queHacer')}</h2>${porTiendas()}<div class="tareas">${T('ing')}${T('ven')}${T('res')}${T('mov')}${T('enr')}${T('con')}${T('inv',1)}${sn?T('col',1):''}</div>
-  ${R.length?`<h3>${t('resAct')} (${num(R.length)})</h3>${R.map(x=>`<div class="lin">${foto(DB.prod(x.p))}<span><b>${num(x.n)} × ${nomP(DB.prod(x.p))}</b><small>${h(x.ref)}${x.qn?' · '+h(x.qn):''}${x.at?' · '+new Date(x.at).toLocaleDateString(LOC(),{day:'numeric',month:'short'}):''}</small></span><span class="dos"><button type="button" class="bt" data-re="${h(x.id)}">${t('entregar')}</button><button type="button" class="sec" data-ra="${h(x.id)}">${t(nueva===x.id?'seguroC':'anular')}</button></span></div>`).join('')}`:''}`;
+  ${R.length?`<h3>${t('resAct')} (${num(R.length)})</h3>${R.map(x=>`<div class="lin">${foto(DB.prod(x.p))}<span><b>${num(x.n)} × ${nomP(DB.prod(x.p))}</b><small>${h(x.ref)}${x.qn?' · '+h(x.qn):''}${x.at?' · '+dia(new Date(x.at)):''}</small></span><span class="dos"><button type="button" class="bt" data-re="${h(x.id)}">${t('entregar')}</button><button type="button" class="sec" data-ra="${h(x.id)}">${t(nueva===x.id?'seguroC':'anular')}</button></span></div>`).join('')}`:''}`;
 }
 function guia(){
   const cab=`<button class="volver" type="button" data-m="menu">${t('otraTarea')}</button><h2>${t('m_'+modoE)}</h2>`;

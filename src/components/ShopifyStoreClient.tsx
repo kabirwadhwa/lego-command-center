@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { runShopifySyncAction } from "@/app/actions/shopifySyncActions";
 import type { ShopifySyncSummary } from "@/services/marketplace/shopifyStoreSync";
+import { formatDateTime } from "@/lib/dates";
 
 export interface StoreRow {
   id: string;
@@ -95,7 +96,7 @@ export default function ShopifyStoreClient(props: {
         <div className="text-xs text-slate-400">
           <p>
             Last full check:{" "}
-            <span className="text-slate-200">{props.lastSyncAt ? new Date(props.lastSyncAt).toLocaleString("en-GB") : "never"}</span>
+            <span className="text-slate-200">{props.lastSyncAt ? formatDateTime(props.lastSyncAt) : "never"}</span>
             {props.lastStatus && props.lastStatus !== "OK" && <span className="ml-2 text-red-400">{props.lastStatus}</span>}
           </p>
           <p className="mt-1">

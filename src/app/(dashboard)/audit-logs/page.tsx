@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Prisma } from "@prisma/client";
 import { ChevronLeft, ChevronRight, History, Search } from "lucide-react";
 import Link from "next/link";
+import { datesInText, formatDateTime } from "@/lib/dates";
 
 export default async function AuditLogsPage({
   searchParams,
@@ -119,7 +120,7 @@ export default async function AuditLogsPage({
               logs.map((log) => (
                 <tr key={log.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/10 transition-colors">
                   <td className="py-4 px-6 text-slate-450 dark:text-slate-500 font-medium whitespace-nowrap">
-                    {new Date(log.createdAt).toLocaleString()}
+                    {formatDateTime(log.createdAt)}
                   </td>
                   <td className="py-4 px-4 whitespace-nowrap">
                     <span className="font-bold text-slate-900 dark:text-white block">
@@ -135,7 +136,7 @@ export default async function AuditLogsPage({
                     </span>
                   </td>
                   <td className="py-4 px-6 text-slate-600 dark:text-slate-400 font-medium leading-relaxed">
-                    {log.details || "—"}
+                    {log.details ? datesInText(log.details) : "—"}
                   </td>
                 </tr>
               ))

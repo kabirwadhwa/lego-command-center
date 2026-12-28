@@ -6,7 +6,7 @@
  * then sent, so a shop that does not answer gets it later. A sale is not sent to the shop where it
  * was sold, because that shop already took it off.
  *
- * SHOP_PUSH=off keeps everything in the tool.
+ * Off by default: scans only change the tool's own stock. SHOP_PUSH=on lets them write to the shops.
  */
 import { AlertSeverity, AlertType, MarketplaceType, Prisma, StockPush } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -35,7 +35,7 @@ export const PUSH_ALERT = "Shop stock: ";
 
 export const NO_SHOPIFY_ACCESS = "The Shopify app may not change stock yet. Give it the write_inventory permission.";
 
-const pushOn = () => process.env.SHOP_PUSH !== "off";
+const pushOn = () => process.env.SHOP_PUSH === "on";
 
 function channels(): PushChannel[] {
   if (!pushOn()) return [];

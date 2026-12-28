@@ -73,7 +73,7 @@ describe("scans change stock everywhere", () => {
 
   beforeAll(() => {
     Object.assign(process.env, {
-      SHOPIFY_STORE_DOMAIN: "scan-shop.myshopify.com", SHOPIFY_CLIENT_ID: "cid", SHOPIFY_CLIENT_SECRET: "s", BOL_CLIENT_ID: "b", BOL_CLIENT_SECRET: "s", BRICKECONOMY_API_KEY: "k",
+      SHOPIFY_STORE_DOMAIN: "scan-shop.myshopify.com", SHOPIFY_CLIENT_ID: "cid", SHOPIFY_CLIENT_SECRET: "s", BOL_CLIENT_ID: "b", BOL_CLIENT_SECRET: "s", BRICKECONOMY_API_KEY: "k", SHOP_PUSH: "on",
     });
     delete process.env.SHOPIFY_ADMIN_ACCESS_TOKEN;
     global.fetch = (async (input: string, init?: any) => {
@@ -254,15 +254,15 @@ describe("scans change stock everywhere", () => {
     expect([await ours(), shop.sent.length, bol.patches.length]).toEqual([11, 0, 0]);
   });
 
-  test("SHOP_PUSH=off keeps scans in the tool; stock that bol holds itself is left alone", async () => {
+  test("without SHOP_PUSH=on scans stay in the tool; stock that bol holds itself is left alone", async () => {
     bol.method = "FBB";
     await work("ARRIVED", 1);
     await send();
     expect([shop.qty, bol.amount]).toEqual([6, 6]);
-    process.env.SHOP_PUSH = "off";
+    delete process.env.SHOP_PUSH;
     await work("ARRIVED", 1);
     await send();
-    delete process.env.SHOP_PUSH;
+    process.env.SHOP_PUSH = "on";
     expect([await ours(), shop.qty]).toEqual([13, 6]);
   });
 

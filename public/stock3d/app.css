@@ -144,3 +144,11 @@ label.l{display:block;font-weight:600;font-size:15px;margin:12px 0}label.l input
 
 /* fotos de los productos de la herramienta */
 .foto img{width:100%;height:100%;object-fit:contain;display:block}
+
+/* inventario: sitio fijado, cajas, confirmar */
+.fijo{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:#0072ce;color:#fff;border-radius:3px;padding:14px 16px;margin:4px 0 6px}.fijo small{display:block;font-size:14px;line-height:1.35}.fijo b{display:block;font:500 28px/1.15 Rubik,sans-serif}.fijo .sec{border-color:#fff}
+.fijo.libre{background:none;color:var(--ink);outline:2px dashed var(--soft);outline-offset:-2px}.fijo.libre b{font-size:23px}.fijo.libre .sec{border-color:var(--rojo)}
+.lin.nueva{background:#fff6cf;box-shadow:-10px 0 0 #fff6cf,10px 0 0 #fff6cf}.conf{position:sticky;bottom:-1px;background:var(--bg);padding:10px 0 12px;z-index:1}.conf .bt{width:100%;min-height:58px;font-size:20px;background:#00853a}
+/* en el móvil, al trabajar, la casa cede sitio a la tarea */
+@media(max-width:900px){.trabaja #app{grid-template-rows:54px 118px minmax(0,1fr)}.trabaja #mandos,.trabaja #pista{display:none}.trabaja #cuerpo{padding-top:8px}.trabaja #cuerpo h2{font-size:22px;margin:0}.trabaja .volver[data-m=menu]{margin:-6px 0 0;min-height:36px}.trabaja #tabs button{height:42px}.trabaja #cod{height:50px}.fijo{padding:10px 14px}.conf .bt{min-height:54px}}
+.lin>button.sec{padding:0 12px;text-align:center}

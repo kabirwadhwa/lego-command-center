@@ -1,11 +1,25 @@
 /**
  * Data behind the 3D house (public/stock3d). It shows and changes the tool's own placements:
- * which box is where. Stock totals never change here; they come from the Google Sheet and the shops.
+ * which box is where. Boxes that arrive and boxes that are sold also change our company stock, and
+ * the same units go on to Shopify and bol (services/marketplace/stockPush.ts). Everything else only
+ * changes places.
  */
 import { ActorType, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { DomainError } from "@/lib/domainError";
 import { plainCode } from "@/lib/scanCode";
+import { boxCode, isBoxBarcode, setOfBarcode } from "@/services/barcodeService";
+import { ApiError, apiKey } from "@/services/pricing/setFacts/brickEconomyClient";
+import {
+  StockProblem,
+  canonicalAccount,
+  checkStockDiscrepancies,
+  lockStockSources,
+  lockedQuantity,
+  markLiveChange,
+  moveCompanyStock,
+} from "@/services/marketplace/shopifyStock";
+import { pushStockSoon, queuePush, reversePushes, shopState } from "@/services/marketplace/stockPush";
 import {
   Actor,
   changePlacement,
@@ -13,6 +27,7 @@ import {
   lockItem,
   logMove,
   refreshMainLocation,
+  settlePlacements,
 } from "@/services/locationService";
 
 type Tx = Prisma.TransactionClient;
@@ -184,10 +199,11 @@ const preferred = <T extends { onHand: number; condition: string; sku: string }>
   )[0];
 
 async function barcodeMap(db: Tx | typeof prisma): Promise<Record<string, string>> {
+  const variants = { where: { status: "ACTIVE" as const }, select: { id: true, sku: true, condition: true, balances: { select: { quantity: true } } } };
   const [products, shop] = await Promise.all([
     db.product.findMany({
-      where: { ean: { not: null } },
-      select: { ean: true, variants: { where: { status: "ACTIVE" }, select: { id: true, sku: true, condition: true, balances: { select: { quantity: true } } } } },
+      where: { OR: [{ ean: { not: null } }, { barcodes: { some: {} } }] },
+      select: { ean: true, barcodes: { select: { code: true } }, variants },
     }),
     db.shopifyStoreVariant.findMany({
       where: { barcode: { not: null }, productVariantId: { not: null } },
@@ -197,22 +213,25 @@ async function barcodeMap(db: Tx | typeof prisma): Promise<Record<string, string
   ]);
   const map: Record<string, string> = {};
   const add = (raw: string, id: string) => {
-    const code = plainCode(raw);
-    if (!code) return;
-    map[code] = id;
-    if (/^0\d{12}$/.test(code)) map[code.slice(1)] = id; // The same code read as UPC-A
+    for (const code of new Set([plainCode(raw), boxCode(raw)])) if (code) map[code] = id;
   };
-  for (const s of shop) add(s.barcode!, s.productVariantId!);
+  // A shop barcode on two different sets says nothing: better ask than count the wrong set.
+  const owner = new Map<string, string | null>();
+  for (const s of shop) {
+    const code = boxCode(s.barcode!);
+    owner.set(code, owner.has(code) && owner.get(code) !== s.productVariantId ? null : s.productVariantId);
+  }
+  for (const s of shop) if (owner.get(boxCode(s.barcode!))) add(s.barcode!, s.productVariantId!);
   for (const p of products) {
     const v = preferred(p.variants.map((x) => ({ ...x, onHand: x.balances.reduce((n, b) => n + b.quantity, 0) })));
-    if (v) add(p.ean!, v.id);
+    if (v) for (const code of [p.ean, ...p.barcodes.map((b) => b.code)]) if (code) add(code, v.id);
   }
   return map;
 }
 
 /** Everything that changes while people work. */
 export async function getHouseState() {
-  const [placements, unknown, locations, balances, moves, plan, codes, people, reservations, toPick] = await Promise.all([
+  const [placements, unknown, locations, balances, moves, plan, codes, people, reservations, toPick, shops] = await Promise.all([
     prisma.stockPlacement.findMany({ select: { productVariantId: true, quantity: true, location: { select: { name: true } } } }),
     prisma.unknownBoxCount.findMany({ include: { location: { select: { name: true } } } }),
     prisma.stockLocation.findMany({ select: { name: true, notes: true, maxUnits: true, verified: true, countedAt: true, countedBy: true } }),
@@ -223,6 +242,7 @@ export async function getHouseState() {
     prisma.housePerson.findMany(),
     prisma.stockReservation.findMany({ orderBy: { createdAt: "asc" } }),
     prisma.placementMove.findMany({ where: stillToPick() }),
+    shopState(),
   ]);
   return {
     stock: [
@@ -234,6 +254,8 @@ export async function getHouseState() {
       locations.map((l) => [l.name, { cap: l.maxUnits, nota: l.notes ?? "", ver: l.verified, inv: l.countedAt?.getTime() ?? 0, qn: l.countedBy ?? "" }])
     ),
     codes,
+    /** Changes on their way to the shops, and why one does not get there. */
+    shops,
     people: Object.fromEntries(people.map((p) => [p.id, { n: p.name, at: p.lastSeenAt?.getTime() ?? 0, l: p.location ?? "" }])),
     reservations: reservations.map((r) => ({
       id: r.id, p: r.productVariantId, n: r.quantity, ref: r.reference, qn: r.personName ?? "", at: r.createdAt.getTime(),
@@ -255,6 +277,8 @@ export async function getHouseState() {
       qn: m.personName ?? m.actorName,
       at: m.createdAt.getTime(),
       x: m.undoneAt !== null,
+      via: m.channel ?? "",
+      st: m.stockChange,
     })),
   };
 }
@@ -346,23 +370,79 @@ const ENDS: Record<WorkType, (l: WorkLine) => boolean> = {
   SWAP: (l) => !!l.from && !!l.to,
 };
 
+/** Where a sale was made. ONLINE: a shop order that already left our stock, so there is nothing to change. */
+export type SaleChannel = "DIRECT" | "SHOPIFY" | "BOL" | "CATAWIKI" | "ONLINE";
+const CHANNELS: SaleChannel[] = ["DIRECT", "SHOPIFY", "BOL", "CATAWIKI", "ONLINE"];
+
+/**
+ * Our company stock follows a scan. Arrived boxes come in; directly sold ones go out. An order from
+ * Shopify, bol or Catawiki lowers our stock by itself when the tool reads it, so its scan does not.
+ * Returns what moved; the caller holds lockStockSources.
+ */
+async function stockOfScan(
+  tx: Tx,
+  actor: Actor,
+  m: { type: string; item: string; quantity: number; channel?: string | null; groupId: string; problems: StockProblem[] }
+): Promise<number> {
+  const arrived = m.type === "ARRIVED";
+  if (unknownBarcode(m.item) || !(arrived || (m.type === "SALE" && m.channel))) return 0;
+  let change = 0;
+  if (arrived || m.channel === "DIRECT") {
+    const company = await canonicalAccount(tx, "COMPANY", "Vervliet Enterprises");
+    const before = await lockedQuantity(tx, m.item, company.id);
+    change = arrived ? m.quantity : -Math.min(m.quantity, Math.max(0, before));
+    if (!arrived && -change < m.quantity) {
+      m.problems.push({ productVariantId: m.item, text: `${m.quantity} sold in the house, but the tool only had ${before}. Please count this set.` });
+    }
+    if (change !== 0) {
+      await moveCompanyStock(tx, {
+        productVariantId: m.item,
+        companyId: company.id,
+        change,
+        userId: actor.actorId,
+        actorName: actor.actorName,
+        reason: arrived ? "Scanned as arrived" : "Scanned as sold directly",
+        arrived,
+      });
+    }
+  }
+  await queuePush(tx, { productVariantId: m.item, units: arrived ? m.quantity : -m.quantity, groupId: m.groupId, soldOn: m.channel ?? null });
+  return change;
+}
+
+/** After a scan changed stock: shops, open pages and alerts. Never holds up the person scanning. */
+function afterStock(problems: StockProblem[]) {
+  pushStockSoon();
+  void markLiveChange()
+    .then(() => (problems.length ? checkStockDiscrepancies(problems) : 0))
+    .catch((err) => console.error("[house stock]", err));
+}
+
 /**
  * Writes one finished task: all lines or none. `id` makes a repeated request harmless.
- * Stock totals never change. A place may end up with more boxes than the stock says; the Locations
- * page then lists the difference until the Google Sheet or Receiving has caught up.
+ * ARRIVED and SALE also change stock. ARRIVED with `inSheet` does not: those boxes are in the
+ * Google Sheet's stock already and only get their place.
  */
-export async function doWork(params: Worker & { id: string; type: WorkType; lines: WorkLine[]; reference?: string; reservation?: string }) {
-  const { id, type, lines, actorId, actorName } = params;
+export async function doWork(
+  params: Worker & { id: string; type: WorkType; lines: WorkLine[]; reference?: string; reservation?: string; channel?: SaleChannel; inSheet?: boolean }
+) {
+  const { id, lines, actorId, actorName } = params;
+  const type: WorkType = params.type === "ARRIVED" && params.inSheet ? "STORE" : params.type;
   if (!/^[\w-]{8,60}$/.test(id) || !Object.hasOwn(ENDS, type) || !Array.isArray(lines) || lines.length === 0 || lines.length > 500) {
     throw new DomainError("VALIDATION_ERROR", "Invalid task.");
   }
+  if (type === "SALE" && !CHANNELS.includes(params.channel as SaleChannel)) throw new DomainError("SALE_CHANNEL", "Choose where it was sold.");
   for (const l of lines) {
     checkUnits(l?.quantity, 1);
     if (typeof l.item !== "string" || !ENDS[type](l)) throw new DomainError("VALIDATION_ERROR", "Choose a location.");
     if (l.from && l.from === l.to) throw new DomainError("VALIDATION_ERROR", "It is already at that location.");
   }
+  const channel = type === "SALE" ? params.channel : undefined;
+  const problems: StockProblem[] = [];
+  const counts = type === "ARRIVED" || type === "SALE";
   await prisma.$transaction(
     async (tx) => {
+      if (counts) await lockStockSources(tx);
       await lockCounts(tx);
       if (await tx.placementMove.findFirst({ where: { groupId: id }, select: { id: true } })) return;
       await lockItems(tx, lines.map((l) => l.item));
@@ -371,10 +451,14 @@ export async function doWork(params: Worker & { id: string; type: WorkType; line
       for (const { item, from, to, quantity } of lines) {
         const a = from ? await locationByName(tx, from) : null;
         const b = to ? await locationByName(tx, to) : null;
-        const alreadyLeft = type === "SALE" && a ? await pickLeftBoxes(tx, item, a.name, quantity) : 0;
+        // A direct sale has no order that could have taken the box off its place, unless nothing else is left there.
+        const mayHaveLeft = type !== "SALE" || !a ? 0 : channel === "DIRECT" ? Math.max(0, quantity - (await unitsAt(tx, item, a.id))) : quantity;
+        const alreadyLeft = a && mayHaveLeft ? await pickLeftBoxes(tx, item, a.name, mayHaveLeft) : 0;
         if (a) await addUnits(tx, item, a, alreadyLeft - quantity);
         if (b) await addUnits(tx, item, b, quantity);
-        await logMove(tx, params, { type, item, from: a?.name, to: b?.name, quantity, groupId: id, reference, alreadyLeft, ...who });
+        const stockChange = counts ? await stockOfScan(tx, params, { type, item, quantity, channel, groupId: id, problems }) : 0;
+        if (stockChange < 0 && !a) await dropSold(tx, item, stockChange);
+        await logMove(tx, params, { type, item, from: a?.name, to: b?.name, quantity, groupId: id, reference, alreadyLeft, channel, stockChange, ...who });
       }
       if (params.reservation) await lowerReservation(tx, params.reservation, lines.reduce((n, l) => n + l.quantity, 0));
       const last = lines[lines.length - 1];
@@ -385,12 +469,22 @@ export async function doWork(params: Worker & { id: string; type: WorkType; line
           actorId,
           actorName,
           action: `HOUSE_${type}`,
-          details: `3D house: ${lines.reduce((n, l) => n + l.quantity, 0)} boxes, ${lines.length} lines${reference ? `, for ${reference}` : ""}${who.personName ? `, by ${who.personName}` : ""}.`,
+          details: `3D house: ${lines.reduce((n, l) => n + l.quantity, 0)} boxes, ${lines.length} lines${channel ? `, sold: ${channel}` : ""}${reference ? `, for ${reference}` : ""}${who.personName ? `, by ${who.personName}` : ""}.`,
         },
       });
     },
-    { timeout: 30_000 }
+    { timeout: 60_000, maxWait: 20_000 }
   );
+  if (counts) afterStock(problems);
+}
+
+/** Sold without saying from which place: when every box had one, it left the only place there is. Nobody has to pick it any more. */
+async function dropSold(tx: Tx, item: string, change: number) {
+  const since = new Date();
+  await settlePlacements(tx, [item], new Map([[item, change]]));
+  for (const m of await tx.placementMove.findMany({ where: { type: "LEFT", item, createdAt: { gte: since } } })) {
+    await tx.placementMove.update({ where: { id: m.id }, data: { picked: m.quantity } });
+  }
 }
 
 /**
@@ -526,23 +620,78 @@ export async function identifyBarcode(params: Actor & { barcode: string; item: s
   const v = await prisma.productVariant.findUnique({ where: { id: params.item }, include: { product: true } });
   if (!v) throw new DomainError("NOT_FOUND", "Item not found.");
   await linkBarcode({ actorId: params.actorId, actorName: params.actorName, code: params.barcode, setNumber: v.product.setNumber });
+  const problems: StockProblem[] = [];
   await prisma.$transaction(async (tx) => {
+    await lockStockSources(tx);
     await lockCounts(tx);
     for (const c of await tx.unknownBoxCount.findMany({ where: { barcode: params.barcode } })) {
       const item = await lockItem(tx, v.id);
       await changePlacement(tx, item, c.locationId, c.quantity);
       await tx.unknownBoxCount.delete({ where: { id: c.id } });
     }
+    // Boxes that arrived or were sold before the code was known now count for the set.
+    for (const m of await tx.placementMove.findMany({ where: { item: `e${params.barcode}`, undoneAt: null, type: { in: ["ARRIVED", "SALE"] } } })) {
+      if (!m.groupId) continue;
+      const stockChange = await stockOfScan(tx, params, { ...m, item: v.id, groupId: m.groupId, problems });
+      await tx.placementMove.update({ where: { id: m.id }, data: { stockChange } });
+    }
     // History written before the code was known now shows the set too.
     await tx.placementMove.updateMany({ where: { item: `e${params.barcode}` }, data: { item: v.id } });
     await refreshMainLocation(tx, v.id);
-  });
+  }, { timeout: 60_000, maxWait: 20_000 });
+  afterStock(problems);
+}
+
+export type Recognised =
+  | { status: "FOUND"; item: string; name: string }
+  | { status: "UNKNOWN" }
+  /** The catalogue cannot answer now (daily limit, no connection). */
+  | { status: "LATER" };
+
+/** What an unknown barcode is, according to the catalogue. A set found there is linked, and added to the tool when it is new. */
+export async function recogniseBarcode(params: Actor & { barcode: string }): Promise<Recognised> {
+  const barcode = boxCode(params.barcode);
+  const known = (await barcodeMap(prisma))[barcode];
+  if (known) {
+    const v = await prisma.productVariant.findUniqueOrThrow({ where: { id: known }, include: { product: true } });
+    return { status: "FOUND", item: known, name: v.product.name };
+  }
+  let set;
+  try {
+    set = await setOfBarcode(barcode);
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err;
+    console.error("[barcodes]", err.message);
+    return { status: "LATER" };
+  }
+  if (!set) return { status: "UNKNOWN" };
+  const item = await createItem({ ...params, ...set });
+  await identifyBarcode({ ...params, barcode, item });
+  const v = await prisma.productVariant.findUniqueOrThrow({ where: { id: item }, include: { product: true } });
+  return { status: "FOUND", item, name: v.product.name };
+}
+
+let askAgainAt = 0;
+
+/** Boxes counted while their barcode could not be looked up. Called every minute by the server. */
+export async function recogniseCounted(): Promise<void> {
+  if (!apiKey() || Date.now() < askAgainAt) return;
+  const open = (await prisma.unknownBoxCount.findMany({ distinct: ["barcode"], select: { barcode: true } })).map((u) => u.barcode).filter(isBoxBarcode);
+  const asked = new Set((await prisma.catalogCache.findMany({ where: { key: { in: open.map((c) => `search:ean:${c}`) } }, select: { key: true } })).map((c) => c.key));
+  for (const barcode of open.filter((c) => !asked.has(`search:ean:${c}`)).slice(0, 20)) {
+    const r = await recogniseBarcode({ actorId: "SYSTEM", actorName: "Barcode lookup", barcode });
+    if (r.status === "LATER") {
+      askAgainAt = Date.now() + 15 * 60_000;
+      return;
+    }
+  }
 }
 
 export async function unlinkBarcode(params: Actor & { barcode: string }) {
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.product.updateMany({ where: { ean: { in: [params.barcode, `0${params.barcode}`] } }, data: { ean: null } });
-    if (count === 0) throw new DomainError("SHOP_BARCODE", "This barcode comes from Shopify. Change it there.");
+    const more = await tx.productBarcode.deleteMany({ where: { code: boxCode(params.barcode) } });
+    if (count + more.count === 0) throw new DomainError("SHOP_BARCODE", "This barcode comes from Shopify. Change it there.");
     await tx.auditLog.create({
       data: {
         actorType: ActorType.USER,
@@ -596,6 +745,7 @@ export async function createItem(params: Actor & { name: string; setNumber: stri
 export async function undoMove(params: Actor & { id: string }) {
   await prisma.$transaction(
     async (tx) => {
+      await lockStockSources(tx);
       await lockCounts(tx);
       const m = await tx.placementMove.findUnique({ where: { id: params.id } });
       if (!m || m.undoneAt || ["LEFT", "RESERVE", "CANCEL"].includes(m.type)) throw new DomainError("NOT_FOUND", "This cannot be undone.");
@@ -616,8 +766,26 @@ export async function undoMove(params: Actor & { id: string }) {
         const b = x.type === "COUNT" ? null : await place(x.toLocation);
         if (b) await addUnits(tx, x.item, b, -x.quantity);
       }
+      const company = moves.some((x) => x.stockChange) ? await canonicalAccount(tx, "COMPANY", "Vervliet Enterprises") : null;
+      for (const x of moves) {
+        if (!company || !x.stockChange) continue;
+        const have = await lockedQuantity(tx, x.item, company.id);
+        const change = Math.max(-have, -x.stockChange);
+        if (change === 0) continue;
+        await moveCompanyStock(tx, {
+          productVariantId: x.item,
+          companyId: company.id,
+          change,
+          userId: params.actorId,
+          actorName: params.actorName,
+          reason: x.type === "ARRIVED" ? "Undone: scanned as arrived" : "Undone: scanned as sold directly",
+          arrived: x.type === "ARRIVED",
+        });
+      }
+      if (m.groupId) await reversePushes(tx, m.groupId);
       await tx.placementMove.updateMany({ where: { id: { in: moves.map((x) => x.id) } }, data: { undoneAt: new Date() } });
     },
-    { timeout: 30_000 }
+    { timeout: 60_000, maxWait: 20_000 }
   );
+  afterStock([]);
 }

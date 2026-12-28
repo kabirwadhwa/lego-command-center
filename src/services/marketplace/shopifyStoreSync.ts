@@ -28,6 +28,7 @@ import {
   lockStockSources,
   markLiveChange,
 } from "./shopifyStock";
+import { boxCode } from "@/services/barcodeService";
 import { sendPush } from "@/services/notifications/pushService";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -78,14 +79,14 @@ export interface Matcher {
 
 export async function buildMatcher(): Promise<Matcher> {
   const variants = await prisma.productVariant.findMany({
-    select: { id: true, sku: true, product: { select: { setNumber: true, ean: true } } },
+    select: { id: true, sku: true, product: { select: { setNumber: true, ean: true, barcodes: { select: { code: true } } } } },
   });
   const bySku = new Map<string, string>();
   const byEan = new Map<string, string>();
   const bySet = new Map<string, string>();
   for (const v of variants) {
     bySku.set(v.sku.toUpperCase(), v.id);
-    if (v.product.ean) byEan.set(v.product.ean.trim(), v.id);
+    for (const code of [v.product.ean, ...v.product.barcodes.map((b) => b.code)]) if (code) byEan.set(boxCode(code), v.id);
     const set = v.product.setNumber;
     const preferred = v.sku.toUpperCase() === `LGO-${set}-NEW_SEALED`.toUpperCase();
     if (!bySet.has(set) || preferred) bySet.set(set, v.id);
@@ -95,7 +96,7 @@ export async function buildMatcher(): Promise<Matcher> {
       const setNumber = extractSetNumber(sku, title);
       const id =
         (sku && bySku.get(sku.trim().toUpperCase())) ||
-        (barcode && byEan.get(barcode.trim())) ||
+        (barcode && byEan.get(boxCode(barcode))) ||
         (setNumber && bySet.get(setNumber)) ||
         null;
       return { variantId: id, setNumber };

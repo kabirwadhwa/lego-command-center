@@ -13,6 +13,7 @@ import {
   getHouseState,
   identifyBarcode,
   importHousePlan,
+  recogniseBarcode,
   reserveBoxes,
   setPerson,
   setPresence,
@@ -55,7 +56,7 @@ export async function POST(request: Request) {
     let data: unknown = null;
     switch (b?.op) {
       case "work":
-        await doWork({ ...worker, id: String(b.id), type: b.type, lines: b.lines, reference: b.reference, reservation: b.reservation });
+        await doWork({ ...worker, id: String(b.id), type: b.type, lines: b.lines, reference: b.reference, reservation: b.reservation, channel: b.channel, inSheet: b.inSheet === true });
         break;
       case "count":
         await countPlace({ ...worker, location: b.location, items: b.items, whole: b.whole === true });
@@ -74,6 +75,9 @@ export async function POST(request: Request) {
         break;
       case "identify":
         await identifyBarcode({ ...actor, barcode: String(b.barcode), item: String(b.item) });
+        break;
+      case "recognise":
+        data = await recogniseBarcode({ ...actor, barcode: String(b.barcode) });
         break;
       case "unlink":
         await unlinkBarcode({ ...actor, barcode: String(b.barcode) });

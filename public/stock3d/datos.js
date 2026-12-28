@@ -5,7 +5,7 @@ const API='/api/stock3d',CADA=10000;
 const TIPOS={STORE:'colocado',ARRIVED:'entrada',TAKE_OUT:'salida',SALE:'venta',MOVE:'traslado',SWAP:'enroque',COUNT:'recuento',LEFT:'ido',RESERVE:'reserva',CANCEL:'anulada'};
 const OPS=Object.fromEntries(Object.entries(TIPOS).map(([k,v])=>[v,k]));
 let modo='cargando',oy=()=>{},cola=Promise.resolve(),cat=new Map(),fecha='',etag='',turno=0,pide=null,per=null,puede=null,tn={at:0,q:{},s:{}},sku={};
-const nuevo=()=>({q:new Map(),mov:[],lug:{},ean:{},aj:{},enStock:{},res:[],per:{},ido:[]});
+const nuevo=()=>({q:new Map(),mov:[],lug:{},ean:{},aj:{},enStock:{},res:[],per:{},ido:[],tnd:{on:[],open:[]}});
 let real=nuevo(),S=real;
 const pon=(l,p,n)=>{let m=S.q.get(l);if(!m)S.q.set(l,m=new Map());if(n>0)m.set(p,n);else m.delete(p)};
 const ent=v=>Math.max(0,Math.min(99999,Math.floor(Number(v)||0)));
@@ -45,7 +45,7 @@ async function refresca(){
   modo='listo';if(!r){if(antes!==modo)oy();return}
   etag=r.etag;const j=r.j;puede=j.canEdit;
   const vista=S;S=real;real.q=new Map();for(const[l,p,k]of j.stock)if(E.locs[l])pon(l,p,ent(k));S=vista;
-  Object.assign(real,{lug:j.places,ean:j.codes,enStock:j.onHand,res:j.reservations,per:j.people,ido:j.toPick,aj:{inventario:{desde:j.countStartedAt}},mov:j.moves.map(m=>({...m,q:String(m.q),tp:TIPOS[m.tp]||m.tp}))});
+  Object.assign(real,{lug:j.places,ean:j.codes,enStock:j.onHand,res:j.reservations,per:j.people,ido:j.toPick,tnd:j.shops,aj:{inventario:{desde:j.countStartedAt}},mov:j.moves.map(m=>({...m,q:String(m.q),tp:TIPOS[m.tp]||m.tp}))});
   if(j.stock.some(([,p])=>!cat.has(p)&&!/^e\d/.test(p)))await carga().catch(()=>{});
   oy();
 }
@@ -78,16 +78,18 @@ const apunta=m=>{S.mov=[{id:id(),q:per?.id||'',qn:per?.n||'',a:'',b:'',at:Date.n
 /* Guarda una tarea entera, o nada. its: [[producto, origen, destino, unidades]]. Con la misma clave k no se guarda dos veces */
 function trabaja(tp,its,k=id(),x={}){
   if(S!==real)for(const[p,a,,n]of its)if(a&&cuanto(a,p)<n)return Promise.reject({code:'nohay',l:a});
-  return manda('work',{id:k,type:OPS[tp],lines:its.map(([item,from,to,quantity])=>({item,from:from||null,to:to||null,quantity})),reference:x.ref,reservation:x.r},()=>{
+  return manda('work',{id:k,type:OPS[tp],lines:its.map(([item,from,to,quantity])=>({item,from:from||null,to:to||null,quantity})),reference:x.ref,reservation:x.r,channel:x.via,inSheet:x.hoja},()=>{
     for(const[p,a,b,n]of its){
-      let ya=0;if(tp==='venta'&&a)S.ido=S.ido.map(o=>{const c=o[0]===a&&o[1]===p?Math.min(o[2],n-ya):0;ya+=c;return[o[0],o[1],o[2]-c]}).filter(o=>o[2]);
-      if(a)pon(a,p,cuanto(a,p)-n+ya);if(b)pon(b,p,cuanto(b,p)+n);apunta({tp,p,a:a||'',b:b||'',n,g:k,ref:x.ref||''});
+      // lo que llega suma stock y una venta directa lo resta; un pedido de una tienda lo resta él solo
+      const st=sinId(p)?0:tp==='entrada'&&!x.hoja?n:tp==='venta'&&x.via==='DIRECT'?-Math.min(n,enStock(p)):0;if(st)S.enStock={...S.enStock,[p]:enStock(p)+st};
+      let ya=0;if(tp==='venta'&&a&&x.via!=='DIRECT')S.ido=S.ido.map(o=>{const c=o[0]===a&&o[1]===p?Math.min(o[2],n-ya):0;ya+=c;return[o[0],o[1],o[2]-c]}).filter(o=>o[2]);
+      if(a)pon(a,p,cuanto(a,p)-n+ya);if(b)pon(b,p,cuanto(b,p)+n);apunta({tp:x.hoja?'colocado':tp,p,a:a||'',b:b||'',n,g:k,ref:x.ref||'',via:x.via||'',st});
       const l=b||a;if(per&&l&&S.per[per.id])S.per={...S.per,[per.id]:{...S.per[per.id],at:Date.now(),l}};
     }
     if(x.r)S.res=S.res.map(o=>o.id===x.r?{...o,n:o.n-its.reduce((a,i)=>a+i[3],0)}:o).filter(o=>o.n>0);
   }).catch(nohay([...new Set(its.map(i=>i[1]).filter(Boolean))].join(' / ')));
 }
-const opera=(tp,p,a,b,n)=>trabaja(tp,[[p,a,b,n]]);
+const opera=(tp,p,a,b,n,x)=>trabaja(tp,[[p,a,b,n]],undefined,x);
 const reserva=(its,ref,k)=>manda('reserve',{id:k,items:its,reference:ref},()=>{for(const[p,n]of its){S.res=[...S.res,{id:id(),p,n,ref,at:Date.now(),qn:per?.n||''}];apunta({tp:'reserva',p,n,ref,g:k})}});
 const anula=k=>manda('cancel',{id:k},()=>{const x=S.res.find(o=>o.id===k);if(!x)return;S.res=S.res.filter(o=>o!==x);apunta({tp:'anulada',p:x.p,n:x.n,ref:x.ref})});
 const pone=(l,p,n)=>{const an=cuanto(l,p);pon(l,p,n);if(an!==n)apunta({tp:'recuento',p,a:l,b:l,n,an})};
@@ -98,9 +100,18 @@ const cuenta=(l,its,x={})=>manda('count',{location:l,items:its,whole:true,...(x.
   S.lug={...S.lug,[l]:{cap:0,nota:'',ver:false,...S.lug[l],inv:Date.now(),qn:x.qn||per?.n||''}}});
 // une un código desconocido con su producto y pasa allí todo lo contado
 const identifica=(c,p)=>manda('identify',{barcode:c,item:p},()=>{for(const[l,n]of sitios('e'+c)){pon(l,p,cuanto(l,p)+n);pon(l,'e'+c,0)}S.ean={...S.ean,[c]:p}});
+// código de fábrica desconocido: la herramienta lo busca en el catálogo de LEGO y lo recuerda. Devuelve el producto, o null
+const buscando=new Map();
+function reconoce(c){
+  if(!vivo()||!/^\d{12,13}$/.test(c))return Promise.resolve(null);if(S.ean[c])return Promise.resolve(S.ean[c]);if(buscando.has(c))return buscando.get(c);
+  const r=pregunta(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'recognise',barcode:c})}).then(async({j})=>{
+    if(j.data?.status!=='FOUND')return null;if(!cat.has(j.data.item))await carga();real.ean={...real.ean,[c]:j.data.item};etag='';pronto();return j.data.item;
+  }).catch(e=>{console.warn(e);return null}).finally(()=>buscando.delete(c));
+  buscando.set(c,r);return r;
+}
 const deshace=m=>manda('undo',{id:m.id},()=>{
   const G=S.mov.filter(o=>!o.x&&(o.id===m.id||m.g&&o.g===m.g));
-  if(S!==real)for(const o of G)if(o.tp==='recuento')pon(o.a,o.p,ent(cuanto(o.a,o.p)-o.n+o.an));else{if(o.a)pon(o.a,o.p,cuanto(o.a,o.p)+o.n);if(o.b)pon(o.b,o.p,ent(cuanto(o.b,o.p)-o.n))}
+  if(S!==real)for(const o of G)if(o.tp==='recuento')pon(o.a,o.p,ent(cuanto(o.a,o.p)-o.n+o.an));else{if(o.a)pon(o.a,o.p,cuanto(o.a,o.p)+o.n);if(o.b)pon(o.b,o.p,ent(cuanto(o.b,o.p)-o.n));if(o.st)S.enStock={...S.enStock,[o.p]:Math.max(0,enStock(o.p)-o.st)}}
   S.mov=S.mov.map(o=>G.includes(o)?{...o,x:true}:o);
 }).catch(nohay(m.b));
 
@@ -119,7 +130,7 @@ function ejemplo(si){
   const v=[...S.q.values()].flatMap(m=>[...m]).filter(x=>x[1]>2);for(const[i,ref]of[[3,'#1042'],[40,'#1047']])if(v[i])S.res.push({id:'ej'+i,p:v[i][0],n:1,ref,at:Date.now()-864e5,qn:''});
   oy();
 }
-return{carga,conecta,de,cuanto,total,sin,sinLista,tot,enStock,paraCoger,reservado,sitios,prod,todos,trabaja,opera,reserva,anula,recuento,cuenta,identifica,sinId,alias,deshace,persona,presente,ejemplo,id,vivo,
+return{carga,conecta,de,cuanto,total,sin,sinLista,tot,enStock,paraCoger,reservado,sitios,prod,todos,trabaja,opera,reserva,anula,recuento,cuenta,identifica,reconoce,sinId,alias,deshace,persona,presente,ejemplo,id,vivo,
   entra:x=>{per=x},get per(){return per},get puede(){return puede},get tn(){return tn},get sku(){return sku},
   ronda:()=>manda('round',{},()=>S.aj={inventario:{desde:Date.now()}}),
   lugar:(k,v)=>manda('place',{location:k,...v},()=>S.lug={...S.lug,[k]:{inv:0,...S.lug[k],...v}}),

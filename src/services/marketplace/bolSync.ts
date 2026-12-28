@@ -1,5 +1,5 @@
 /**
- * bol orders. Nothing is written to bol.
+ * bol orders. Nothing is written to bol here; scans do that (stockPush.ts).
  *
  * Reads bol orders into Sale / SaleItem (idempotent per order), takes them off our stock
  * (channelStock.ts) and tells the phones about new orders, cancellation requests, deliveries
@@ -12,7 +12,7 @@ import { sendPush, PushMessage } from "@/services/notifications/pushService";
 import { updateChannelStock } from "./channelStock";
 import { markLiveChange } from "./shopifyStock";
 import { buildMatcher, linkSalesToSheet } from "./shopifyStoreSync";
-import { BolApiError, BolClient, BolOrder, bolEnvConfigured, keptQty, orderTotals } from "./bolClient";
+import { BolApiError, BolClient, BolOrder, bolEnvConfigured, envBolClient, keptQty, orderTotals } from "./bolClient";
 
 const SYNC_ID = "bol";
 const MINUTE = 60_000;
@@ -124,18 +124,11 @@ let running: Promise<BolSyncSummary> | null = null;
 /** Runs one sync; a second caller gets the run that is already going. */
 export function runBolSync(client?: BolClient): Promise<BolSyncSummary> {
   if (!running) {
-    running = sync(client ?? envClient()).finally(() => {
+    running = sync(client ?? envBolClient()).finally(() => {
       running = null;
     });
   }
   return running;
-}
-
-let cachedClient: BolClient | null = null;
-function envClient(): BolClient {
-  if (!bolEnvConfigured()) throw new Error("bol is not configured. Add BOL_CLIENT_ID and BOL_CLIENT_SECRET in Railway.");
-  cachedClient ??= new BolClient(process.env.BOL_CLIENT_ID!.trim(), process.env.BOL_CLIENT_SECRET!.trim());
-  return cachedClient;
 }
 
 async function sync(client: BolClient): Promise<BolSyncSummary> {

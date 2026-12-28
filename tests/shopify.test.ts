@@ -276,7 +276,7 @@ describe("Shopify live, end to end with a fake store", () => {
     await sheet(21, 21); // the sheet takes a sale back
     expect(await ours()).toBe(21);
     const [a] = await openAlerts();
-    expect(a.message).toContain("went from 20 to 21 after online sales or changes of -1");
+    expect(a.message).toContain("went from 20 to 21 after sales or changes of -1");
     expect(push).toHaveBeenCalledWith(expect.objectContaining({ title: "Stock does not match", url: "/alerts" }));
   });
 

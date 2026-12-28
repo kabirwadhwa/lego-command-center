@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { Prisma, UserRole } from "@prisma/client";
+import { UserRole } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { checkRole } from "@/lib/auth";
 import {
@@ -16,7 +16,8 @@ import {
   SCOUT_STATUSES,
 } from "@/services/scouting/scoutService";
 import { addUsage } from "@/services/scouting/usage";
-import { searchSets, SearchHit, apiKey } from "@/services/pricing/setFacts/brickEconomyClient";
+import { searchCatalogue } from "@/services/barcodeService";
+import { SearchHit, apiKey } from "@/services/pricing/setFacts/brickEconomyClient";
 
 const EDITORS = [UserRole.ADMIN, UserRole.FAMILY_SELLER];
 
@@ -38,17 +39,6 @@ export type ScoutActionResult =
   | { kind: "list"; query: string; sets: SearchHit[] }
   | { kind: "error"; error: string };
 
-/** Search caches: a theme/EAN search costs one BrickEconomy call, keep it a week. */
-async function cachedSearch(q: { query?: string; barcode?: string }): Promise<SearchHit[]> {
-  const key = `search:${q.barcode ? `ean:${q.barcode}` : (q.query ?? "").toLowerCase()}`;
-  const hit = await prisma.catalogCache.findUnique({ where: { key } });
-  if (hit && Date.now() - hit.fetchedAt.getTime() < 7 * 24 * 3600 * 1000) return hit.payload as unknown as SearchHit[];
-  const sets = await searchSets({ ...q, limit: 30 });
-  const data = { type: "SEARCH", payload: sets as unknown as Prisma.InputJsonValue, fetchedAt: new Date() };
-  await prisma.catalogCache.upsert({ where: { key }, create: { key, ...data }, update: data });
-  return sets;
-}
-
 export async function scoutAction(p: ScoutParams): Promise<ScoutActionResult> {
   await checkRole([UserRole.VIEWER, ...EDITORS]);
   const input = p.input.trim().replace(/^lego\s+/i, "");
@@ -57,7 +47,7 @@ export async function scoutAction(p: ScoutParams): Promise<ScoutActionResult> {
     let setNumber: string | null = null;
     if (/^\d{8,14}$/.test(input)) {
       if (!apiKey()) return { kind: "error", error: "EAN search needs the BrickEconomy API key." };
-      const sets = await cachedSearch({ barcode: input });
+      const sets = await searchCatalogue({ barcode: input });
       if (sets.length === 0) return { kind: "error", error: `No set found for barcode ${input}.` };
       if (sets.length > 1) return { kind: "list", query: input, sets };
       setNumber = sets[0].setNumber;
@@ -65,7 +55,7 @@ export async function scoutAction(p: ScoutParams): Promise<ScoutActionResult> {
       setNumber = input;
     } else {
       if (!apiKey()) return { kind: "error", error: "Theme/name search needs the BrickEconomy API key." };
-      const sets = await cachedSearch({ query: input });
+      const sets = await searchCatalogue({ query: input });
       if (sets.length === 0) return { kind: "error", error: `Nothing found for "${input}".` };
       return { kind: "list", query: input, sets };
     }

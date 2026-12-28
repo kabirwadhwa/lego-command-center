@@ -24,6 +24,7 @@ describe("3D house", () => {
     const variants = await prisma.productVariant.findMany({ where: { product: { setNumber: SET } } });
     const ids = variants.map((v) => v.id);
     await prisma.placementMove.deleteMany({ where: { actorId: { in: ["SYSTEM"] } } });
+    await prisma.shopifyStockPending.deleteMany({ where: { productVariantId: { in: ids } } });
     await prisma.inventoryTransaction.deleteMany({ where: { productVariantId: { in: ids } } });
     await prisma.inventoryBalance.deleteMany({ where: { productVariantId: { in: ids } } });
     await prisma.productVariant.deleteMany({ where: { id: { in: ids } } });
@@ -85,11 +86,50 @@ describe("3D house", () => {
     await expect(work("STORE", [{ to: B, quantity: 0.5 }])).rejects.toThrow(/whole number/);
   });
 
-  test("boxes that arrive before the stock is updated keep their place", async () => {
+  test("arrived boxes join the stock, or only get a place when the sheet has them already", async () => {
     await work("ARRIVED", [{ to: A, quantity: 2 }]);
+    expect((await getHouseState()).onHand[item]).toBe(2);
+    await adjust(1); // the Google Sheet knew about this one
+    await work("ARRIVED", [{ to: A }], { inSheet: true });
+    const s = await getHouseState();
+    expect(s.onHand[item]).toBe(3);
+    expect(s.moves[0].tp).toBe("STORE");
+    expect(await placed()).toEqual({ [`${A} set`]: 3 });
+    await undoMove({ ...actor, id: s.moves[1].id });
+    expect((await getHouseState()).onHand[item]).toBe(1);
+    expect(await placed()).toEqual({ [`${A} set`]: 1 });
+  });
+
+  test("a direct sale lowers the stock; an online order does that itself", async () => {
+    await adjust(5);
+    await work("STORE", [{ to: A, quantity: 4 }]);
+    await expect(work("SALE", [{ from: A }])).rejects.toMatchObject({ code: "SALE_CHANNEL" });
+    await work("SALE", [{ from: A, quantity: 2 }], { channel: "DIRECT" });
+    expect((await getHouseState()).onHand[item]).toBe(3);
+    await work("SALE", [{ from: A }], { channel: "CATAWIKI" });
+    let s = await getHouseState();
+    expect(s.onHand[item]).toBe(3);
+    expect(await placed()).toEqual({ [`${A} set`]: 1 });
+    await undoMove({ ...actor, id: s.moves.find((m) => m.via === "DIRECT")!.id });
+    expect((await getHouseState()).onHand[item]).toBe(5);
+    // Sold without naming a place while every box has one: it left that place, and nobody has to pick it
+    await work("STORE", [{ to: A, quantity: 2 }]);
+    await work("SALE", [{}], { channel: "DIRECT" });
+    s = await getHouseState();
+    expect(s.onHand[item]).toBe(4);
+    expect(await placed()).toEqual({ [`${A} set`]: 4 });
+    expect(s.toPick).toEqual([]);
+  });
+
+  test("boxes that arrived with an unknown barcode count once the set is known", async () => {
+    await work("ARRIVED", [{ item: `e${EAN}`, to: A, quantity: 3 }]);
     expect((await getHouseState()).onHand[item]).toBeUndefined();
-    await adjust(2); // the Google Sheet catches up
-    expect(await placed()).toEqual({ [`${A} set`]: 2 });
+    await identifyBarcode({ ...actor, barcode: EAN, item });
+    const s = await getHouseState();
+    expect(s.onHand[item]).toBe(3);
+    expect(await placed()).toEqual({ [`${A} set`]: 3 });
+    await undoMove({ ...actor, id: s.moves[0].id });
+    expect((await getHouseState()).onHand[item]).toBeUndefined();
   });
 
   test("a repeated request counts once", async () => {
@@ -103,7 +143,7 @@ describe("3D house", () => {
     await adjust(5);
     await work("STORE", [{ to: A, quantity: 5 }]);
     // Scan first, then the order reaches the stock
-    await work("SALE", [{ from: A }]);
+    await work("SALE", [{ from: A }], { channel: "SHOPIFY" });
     await adjust(-1);
     expect(await placed()).toEqual({ [`${A} set`]: 4 });
     expect((await getHouseState()).toPick).toEqual([]);
@@ -111,7 +151,7 @@ describe("3D house", () => {
     await adjust(-1);
     expect(await placed()).toEqual({ [`${A} set`]: 3 });
     expect((await getHouseState()).toPick).toEqual([[A, item, 1]]);
-    await work("SALE", [{ from: A }], { reference: "#1001" });
+    await work("SALE", [{ from: A }], { reference: "#1001", channel: "SHOPIFY" });
     const s = await getHouseState();
     expect(await placed()).toEqual({ [`${A} set`]: 3 });
     expect(s.toPick).toEqual([]);
@@ -145,7 +185,7 @@ describe("3D house", () => {
     await reserveBoxes({ ...actor, id: `test-res-${Date.now()}`, items: [[item, 3]], reference: "#1002" });
     const [r] = await mine();
     expect(r).toMatchObject({ n: 3, ref: "#1002" });
-    await work("SALE", [{ from: A, quantity: 2 }], { reservation: r.id, reference: r.ref });
+    await work("SALE", [{ from: A, quantity: 2 }], { channel: "BOL", reservation: r.id, reference: r.ref });
     expect(await mine()).toMatchObject([{ n: 1 }]);
     await cancelReservation({ ...actor, id: r.id });
     await cancelReservation({ ...actor, id: r.id });

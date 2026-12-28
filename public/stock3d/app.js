@@ -76,18 +76,19 @@ productos(){
   listaP();$('bp').oninput=e=>{busca=e.target.value;listaP()};
 },
 escanear(){
-  if(!MODOS.includes(modoE))modoE='menu';
+  if(!MODOS.includes(modoE))modoE='menu';document.body.classList.toggle('trabaja',modoE!=='menu');
   if(modoE==='menu'){$('cuerpo').innerHTML=menu()+`<div class="eco${eco?.mal?' mal':''}" role="status">${eco?h(eco.s):''}</div>`;return}
   const espReF=enG()&&g?.t==='res'&&g.s===2;
-  $('cuerpo').innerHTML=`${enG()?guia():`<button class="volver" type="button" data-m="menu">${t('otraTarea')}</button><h2>${t('m_'+modoE)}</h2>${modoE==='inv'?`<p class="s">${t('sInv')}</p>`+conteo():`<p class="orden1">${t('g_con')}</p>`}`}
-    <form id="fcod"><label class="l" for="cod">${t('codP')}<input type="text" id="cod" autocomplete="off" autocapitalize="characters" enterkeyhint="done" spellcheck="false"></label><div class="sug" id="scod"></div></form>
-  <div class="eco${eco?.mal?' mal':''}" role="status">${eco&&!(enInv()&&inv?.al&&eco.s===t('faltan',inv.l))?h(eco.s):''}</div>
+  $('cuerpo').innerHTML=`${enG()?guia():`<button class="volver" type="button" data-m="menu">${t('otraTarea')}</button><h2>${t('m_'+modoE)}</h2>${modoE==='inv'?(inv?'':`<p class="s">${t('sInv')}</p>`)+conteo():`<p class="orden1">${t('g_con')}</p>`}`}
+    <form id="fcod"><label class="l" for="cod">${t(enInv()&&(!inv||inv.cam)||enG()&&g&&g.s!==pasoCajas()?'codS':'codN')}<input type="text" id="cod" placeholder="${t('codH')}" autocomplete="off" autocapitalize="characters" enterkeyhint="done" spellcheck="false"></label><div class="sug" id="scod"></div></form>
+  <div class="eco${eco?.mal?' mal':''}" role="status">${eco&&!(enInv()&&inv?.al&&eco.s===t('faltan',inv.l))?h(eco.s)+(eco.mas?` <button type="button" class="sec" data-mas="${h(eco.mas)}" style="margin-left:8px">${t('masUna')}</button>`:''):''}</div>
   ${elige?`<div class="nota"><b>${t('cualDe')}</b>${elige.map(i=>filaP(DB.prod(i),'data-el')).join('')}</div>`:''}
   ${desconocido?`<div class="nota"><b>${t('nuevoC',h(desconocido))}</b><p>${t('nuevoCS')}</p><input type="search" id="bv" placeholder="${t('buscaP')}" aria-label="${t('buscaP')}" autocomplete="off"><div class="sug" id="sv"></div></div>`:''}
   <div class="acc">${navigator.mediaDevices?.getUserMedia?`<button class="sec" id="bcam" type="button">${t(cam?'camOff':'camara')}</button>`:''}<button class="sec" type="button" data-son="1" aria-pressed="${son}">${t(son?'sonSi':'sonNo')}</button></div><div id="vcam"></div>`;
+  if($('aqui')){$('aqui').append($('fcod'));const e=document.querySelector('#cuerpo .eco[role]');if(e)$('aqui').append(e)}
   if(espReF||g?.fin&&enG())$('fcod').hidden=true;
   $('fcod').onsubmit=e=>{e.preventDefault();clearTimeout(tcod);const v=$('cod').value;$('cod').value='';codigo(v)};
-  $('cod').oninput=e=>{clearTimeout(tcod);tcod=setTimeout(()=>{const v=e.target.value.trim();if($('scod'))$('scod').innerHTML=/[a-zÀ-ÿ]{3}|^\d{3,7}$/i.test(v)&&!/^\d-|^CMD/i.test(v)?encuentra(v).slice(0,8).map(p=>filaP(p,'data-el')).join(''):''},280)};trasG();
+  $('cod').oninput=e=>{clearTimeout(tcod);tcod=setTimeout(()=>{const v=e.target.value.trim();if($('scod'))$('scod').innerHTML=/[a-zÀ-ÿ]{3}|^\d{3,7}$/i.test(v)&&!/^\d-|^CMD/i.test(v)?(encuentra(v).slice(0,8).map(p=>filaP(p,'data-el')).join('')||(enInv()||enG()?`<button type="button" class="fila" data-cn="${h(v)}"><span class="foto">+</span><span><b>${t('creaN',h(v))}</b><small>${t('creaS')}</small></span><em></em></button>`:'')):''},280)};trasG();
   if($('bcam'))$('bcam').onclick=()=>cam?camCierra():camAbre();if(cam)$('vcam').append(cam.v),cam.v.play();
   if(desconocido){$('bv').oninput=e=>$('sv').innerHTML=e.target.value.trim()?encuentra(e.target.value).slice(0,12).map(p=>filaP(p,'data-vi')).join(''):'';$('bv').focus()}else if(!cam&&!TACTIL&&!espReF)$('cod').focus({preventScroll:true});
 },
@@ -96,18 +97,18 @@ pedidos(){
   if(!ls.length)o+=`<div class="nota">${t('pedV')}</div>`;
   else{
     o+=ls.map(p=>{const q=DB.prod(p),f=ped[p].n-(ped[p].ya||0)-DB.paraCoger(p).reduce((a,x)=>a+x[1],0);return`<div class="lin">${foto(q)}<button type="button" data-p="${h(p)}"><b>${nomP(q)}</b>${f>0?`<small class="mal2">${t(DB.sin(p)?'aSin':'falta',f)}</small>`:''}</button>${paso(ped[p].n,'o',p)}</div>`}).join('');
-    const R=ruta();o+=R.length||hechos.length?`<h3>${t('ruta')}</h3>`:'';let f=-1;
+    const R=ruta();o+=R.length||hechos.length?`<h3>${t('ruta')}</h3>`:'';if(R.length)o+=vias(pedVia);let f=-1;
     for(const r of R){if(L(r.l).f!==f){f=L(r.l).f;o+=`<p style="margin:16px 0 0"><span class="pl f${f}" style="margin:0">${t(PL[f])}</span></p>`}o+=`<div class="pic"><button type="button" data-rec="${r.l}|${h(r.p)}|${r.n}" aria-label="${t('recogido')}">✓</button><button type="button" data-l="${r.l}" style="all:unset;cursor:pointer"><b>${r.l} · ${hab(L(r.l).room)}</b><small>${nomP(DB.prod(r.p))}</small></button><em>${r.n}</em></div>`}
     o+=hechos.map(r=>`<div class="pic ya"><button type="button" disabled aria-label="${t('recogido')}">✓</button><span><b>${r.l}</b><small>${nomP(DB.prod(r.p))}</small></span><em>${r.n}</em></div>`).join('')+`<div class="acc"><button class="sec" data-a="vaciar">${t('vaciar')}</button></div>`;
   }
   const V3=DB.s.ido.filter(([l])=>locs()[l]);
-  if(V3.length)o+=`<h3>${t('salio')}</h3><p class="s">${t('salioS')}</p>`+V3.map(([l,p,n])=>{const q=DB.prod(p);return`<div class="pic"><button type="button" data-rec="${l}|${h(p)}|${n}" aria-label="${t('recogido')}">✓</button><button type="button" data-l="${l}" style="all:unset;cursor:pointer"><b>${l} · ${hab(L(l).room)}</b><small>${nomP(q)}</small></button><em>${num(n)}</em></div>`}).join('');
+  if(V3.length)o+=`<h3>${t('salio')}</h3><p class="s">${t('salioS')}</p>`+V3.map(([l,p,n])=>{const q=DB.prod(p);return`<div class="pic"><button type="button" data-rec="${l}|${h(p)}|${n}|ONLINE" aria-label="${t('recogido')}">✓</button><button type="button" data-l="${l}" style="all:unset;cursor:pointer"><b>${l} · ${hab(L(l).room)}</b><small>${nomP(q)}</small></button><em>${num(n)}</em></div>`}).join('');
   $('cuerpo').innerHTML=o;$('bo').oninput=e=>$('so').innerHTML=e.target.value.trim()?encuentra(e.target.value).slice(0,12).map(p=>filaP(p,'data-pe')).join(''):'';
 },
 historial(){
   if(pega!==null)return importar();
   const MT=DB.s.mov,quienes=[...new Set(MT.filter(m=>m.tp!=='ido').map(m=>m.qn).filter(Boolean))],M=filQ&&quienes.includes(filQ)?MT.filter(m=>m.qn===filQ):MT;$('cuerpo').innerHTML=`<h2>${t('historial')}</h2><div class="acc"><button class="sec" data-a="pegar">${t('pegar')}</button>${desc?`<button class="sec" data-a="csv">${t('exportar')}</button>`:''}<button class="sec" data-a="copiar">${t('copiar')}</button>${DB.modo==='ejemplo'?'':`<button class="sec" data-a="ejemplo">${t('verEj')}</button>`}</div>${quienes.length>1?`<div class="chips"><button data-fq="" aria-pressed="${!filQ}">${t('todos')}</button>${quienes.map(n=>`<button data-fq="${h(n)}" aria-pressed="${filQ===n}">${h(n)}</button>`).join('')}</div>`:''}`+
-  (M.length?M.map(m=>{const p=DB.prod(String(m.p)),v=m.tp==='recuento'?`${m.a}: ${m.an} → ${m.n}`:[m.a,m.b].filter(Boolean).join(' → ')+(m.ref?` · ${m.ref}`:''),d=new Date(m.at);
+  (M.length?M.map(m=>{const p=DB.prod(String(m.p)),v=m.tp==='recuento'?`${m.a}: ${m.an} → ${m.n}`:[m.a,m.b].filter(Boolean).join(' → ')+(m.via&&m.via!=='ONLINE'?` · ${t(VIAS.find(x=>x[0]===m.via)[1])}`:'')+(m.ref?` · ${m.ref}`:''),d=new Date(m.at);
     return`<div class="lin"${m.x?' style="opacity:.55"':''}>${foto(p)}<span><b>${TX[m.tp]?t(m.tp):''}${m.tp==='recuento'?'':' '+num(m.n)} · ${nomP(p)}</b><small>${h(v)}</small><small>${isNaN(d)?'':d.toLocaleString(LOC(),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}${m.qn&&m.tp!=='ido'?` · <b class="qn">${h(m.qn)}</b>`:''}</small></span>${m.x?`<small>${t('deshecho')}</small>`:['reserva','anulada','ido'].includes(m.tp)?'<span></span>':`<button class="sec" data-un="${h(m.id)}">${t('deshacer')}</button>`}</div>`}).join(''):`<div class="nota">${t('hisV')}</div>`);
 }};
 let tcod;const filaLoc=i=>{const n=uds(i),c=cap(i);return`<button class="fila" data-l="${i}"><i class="pto ${L(i).est}"></i><span><b>${i}</b><small>${tipo(L(i).tipo)} · ${t(ESTN[L(i).est])}${verif(i)?' · ?':''}</small></span><em${lleno(i)?' class="mal2"':''}>${n?num(n)+(c?' / '+num(c):''):`<span class="s" style="font-weight:400">${t('vacioS')}</span>`}</em></button>`};
@@ -192,21 +193,26 @@ const faltaI=()=>DB.de(inv.l).filter(([p])=>!inv.it.some(x=>DB.alias(x[0])===p))
 function conteo(){
   const T=Object.keys(locs()),k=T.filter(hecho).length,sg=proximo(inv?.l||ultL);
   let o=colaI.length&&falloI?`<div class="eco mal">${t('porGuardar',colaI.length)} <button type="button" class="sec" data-in="reint" style="margin-left:8px">${t('reintenta')}</button></div>`:'';
+  const tope=(l,b,sub,x='')=>`<div class="fijo${l?'':' libre'}"><span><small>${t(l?'sitioF':'sitio')}</small><b>${b}</b><small>${sub}</small></span>${x}</div>`;
   if(!inv){
-    o+=sg?`<div class="sitio falta"><span><small>${t('siguiente')}</small><b>${sg}</b><small>${donde(sg)}</small></span><button class="sec" type="button" data-sl="${sg}">${t('empezarI')}</button></div>`:`<div class="eco">${t('completo')}</div>`;
+    o+=sg?tope(0,t('faltaS'),`${t('siguiente')}: <strong>${sg}</strong> · ${donde(sg)}`,`<button class="sec" type="button" data-sl="${sg}">${t('empezarI')}</button>`):`<div class="eco">${t('completo')}</div>`;
+    if(ultC)o+=`<button type="button" class="volver" style="margin:0 0 8px" data-in="reabre">${t('reabre',ultC.l)}</button>`;
+  }else if(inv.cam){
+    o+=tope(0,t('escaneaB'),t('escaneaBS',inv.l,num(sumaI())),`<button class="sec" type="button" data-in="nocam">${t('dejar')}</button>`);
   }else if(inv.al){
-    o+=`<div class="eco mal"><b>${t('faltan',inv.l)}</b>${faltaI().map(([p,n])=>`<div style="font-weight:400;margin-top:4px">${num(n)} × ${nomP(DB.prod(p))}</div>`).join('')}<p style="font-weight:400;margin:8px 0 10px">${t('faltanS')}</p><button type="button" class="bt" data-in="si">${t('guardaC')}</button> <button type="button" class="sec" data-in="no" style="margin-left:6px">${t('sigueC')}</button></div>`;
+    o+=tope(1,inv.l,donde(inv.l))+`<div class="eco mal"><b>${t('faltan',inv.l)}</b>${faltaI().map(([p,n])=>`<div style="font-weight:400;margin-top:4px">${num(n)} × ${nomP(DB.prod(p))}</div>`).join('')}<p style="font-weight:400;margin:8px 0 10px">${t('faltanS')}</p><button type="button" class="bt" data-in="si">${t('guardaC')}</button> <button type="button" class="sec" data-in="no" style="margin-left:6px">${t('sigueC')}</button></div>`;
   }else{
-    const v=new Map(DB.de(inv.l));
-    o+=`<div class="bandeja"><small>${t('contando')} · ${donde(inv.l)}</small><div class="cab"><b>${inv.l}</b><em>${num(sumaI())}</em></div>${inv.it.slice().reverse().map(([p,n])=>{const a=v.get(DB.alias(p));return`<div class="lin">${foto(DB.prod(p))}<span><b>${nomP(DB.prod(p))}</b>${a!==undefined&&a!==n?`<small>${t('habia',num(a))}</small>`:''}</span>${paso(n,'c',p)}</div>`}).join('')}<p class="s" style="margin:8px 0">${t('varias')}</p></div>
-    <div class="acc"><button class="bt" type="button" data-in="fin">${t(inv.it.length?'fin':'esVacio')}</button></div>${sg?`<p class="s">${t('siguiente')}: <b>${sg}</b> · ${donde(sg)}</p>`:''}`;
+    const v=new Map(DB.de(inv.l)),n=sumaI();
+    o+=tope(1,inv.l,donde(inv.l),`<button class="sec" type="button" data-in="cam">${t('cambiar')}</button>`)
+    +`<div id="aqui"></div><div class="cajas">${inv.it.slice().reverse().map(([p,n])=>{const a=v.get(DB.alias(p));return`<div class="lin${p===inv.ult?' nueva':''}">${foto(DB.prod(p))}<span><b>${nomP(DB.prod(p))}</b>${a!==undefined&&a!==n?`<small>${t('habia',num(a))}</small>`:''}</span>${paso(n,'c',p)}</div>`}).join('')||`<p class="s" style="margin:14px 0">${t('sinCajas')}</p>`}</div>${inv.it.length?`<p class="s" style="margin:8px 0">${t('varias')}</p>`:''}
+    <div class="conf"><button class="bt" type="button" data-in="fin">${inv.it.length?t('confirmaN',num(n)):t('confirmaV')}</button></div>`;
   }
   return o+`<div class="prog"><i><u style="width:${k/T.length*100}%"></u></i><small>${t('contados',k,T.length)}${DB.sinLista().length?` · ${t('udsDe',num([...DB.s.q.values()].reduce((a,m)=>{for(const n of m.values())a+=n;return a},0)),num(DB.sinLista().reduce((a,x)=>a+x[1],0)))}`:''}</small></div>${k&&!inv?`<button type="button" class="volver" style="margin:0" data-in="ronda">${t(Date.now()-segura<5000?'seguro':'nuevaR')}</button>`:''}`;
 }
-let filQ='',ultL='';function abreI(l){inv={l,it:[],ult:null,base:0};grabaI();eco=null;suena('sitio');if(tab==='escanear')V.escanear();mira(l)}
+let filQ='',ultL='',ultC=null;function abreI(l){inv={l,it:[],ult:null,base:0};grabaI();eco=null;suena('sitio');if(tab==='escanear')V.escanear();mira(l)}
 function cierraI(sig,seguro){ // sig: sitio que se acaba de leer
   if(!seguro&&faltaI().length){inv.al=true;inv.sig=sig||null;grabaI();return di(t('faltan',inv.l),1)}
-  const l=ultL=inv.l,n=sumaI();colaI=[...colaI.filter(c=>c.l!==l),{l,it:inv.it,q:DB.per?.id||'',qn:DB.per?.n||''}];sig=sig||inv.sig;inv=null;grabaI();envia();
+  const l=ultL=inv.l,n=sumaI();ultC={l,it:inv.it.map(x=>[...x])};colaI=[...colaI.filter(c=>c.l!==l),{l,it:inv.it,q:DB.per?.id||'',qn:DB.per?.n||''}];sig=sig||inv.sig;inv=null;grabaI();envia();
   if(sig)abreI(sig);else{E.st.loc=null;E.aplicar()}
   eco={s:t('okC',l,num(n))};suena('sitio');if(tab==='escanear')V.escanear();hacePins();
 }
@@ -217,9 +223,9 @@ let enviando=false;async function envia(){
   enviando=false;if(falloI){suena('mal');setTimeout(envia,20000)}refresca();
 }
 function cajaI(p){
-  if(!inv)return di(t('primeroS'),1);if(inv.al)return di(t('decide'),1);
+  if(!inv)return di(t('primeroS'),1);if(inv.al)return di(t('decide'),1);if(inv.cam)return di(t('escaneaB'),1);const otra=p===inv.ult;
   const i=inv.it.findIndex(x=>x[0]===p),n=i<0?0:inv.it[i][1];if(i>=0)inv.it.splice(i,1);
-  inv.it.push([p,n+1]);inv.ult=p;inv.base=n;grabaI();eco=null;suena(DB.sinId(p)?'nuevo':'ok');if(tab==='escanear')V.escanear();
+  inv.it.push([p,n+1]);inv.ult=p;inv.base=n;grabaI();eco=null;suena(otra?'otra':DB.sinId(p)?'nuevo':'ok');if(tab==='escanear')V.escanear();
 }
 function cantidadI(k){ // la última caja leída vale por k
   if(!inv?.ult||inv.al)return di(t(inv?.al?'decide':'sinCaja'),1);const x=inv.it.find(x=>x[0]===inv.ult);if(!x)return di(t('sinCaja'),1);
@@ -255,9 +261,18 @@ function avisoVenta(p,n){ // la venta deja sin género una reserva, o no hay bas
   return n>T?`<small class="mal2">${t('soloHay',num(T))}</small>`:n>T-R?`<small class="mal2">${t('hayRes',num(R),h(DB.s.res.filter(x=>x.p===p&&x.id!==g.r).map(x=>x.ref).filter(Boolean).join(', ')))}</small>`:'';
 }
 function lineasG(){return g.it.slice().reverse().map(([p,n])=>`<div class="lin">${foto(DB.prod(p))}<span><b>${nomP(DB.prod(p))}</b>${g.t==='ven'||g.t==='res'?avisoVenta(p,n):g.t==='col'&&n>DB.sin(p)&&!DB.sinId(p)?`<small class="mal2">${t('soloSin',num(DB.sin(p)))}</small>`:''}</span>${paso(n,'g',p)}</div>`).join('')}
+// dónde se vendió: decide quién descuenta la caja. Un pedido de una tienda ya baja el stock él solo
+const VIAS=[['DIRECT','vDir'],['SHOPIFY','vSho'],['BOL','vBol'],['CATAWIKI','vCat']];
+const vias=v=>`<p class="s" style="margin:14px 0 0"><b>${t('dondeV')}</b></p><div class="chips">${VIAS.map(([k,x])=>`<button type="button" data-via="${k}" aria-pressed="${v===k}">${t(x)}</button>`).join('')}</div>${v?`<p class="s">${txVia(v)}</p>`:''}`;
+const aTiendas=menos=>['SHOPIFY','BOL'].filter(k=>k!==menos&&DB.s.tnd.on.includes(k)).map(k=>k==='BOL'?'bol':'Shopify');
+const txVia=v=>{const T=aTiendas(v).join(' / ');return v==='DIRECT'?t('vDirS')+(T?' '+t('yTiendas',T):''):t('vOnS',v==='BOL'?'bol':v==='SHOPIFY'?'Shopify':'Catawiki')+(T?' '+t('yTiendas',T):'')};
+const deHoja=()=>`<p class="s" style="margin:14px 0 0"><b>${t('yaHoja')}</b></p><div class="chips">${[[0,'hNo'],[1,'hSi']].map(([k,x])=>`<button type="button" data-ho="${k}" aria-pressed="${!!g.ho===!!k}">${t(x)}</button>`).join('')}</div><p class="s">${g.ho?t('hSiS'):t('hNoS')+(aTiendas().length?' '+t('yTiendas',aTiendas().join(' / ')):'')}</p>`;
+function porTiendas(){const O=DB.s.tnd.open;if(!O.length)return'';const T=[...new Set(O.map(x=>x.s))];
+  return`<div class="eco mal">${T.map(s=>{const o=O.filter(x=>x.s===s);return`<div><b>${t('sinTienda',num(o.length),s)}</b><small style="display:block;font-weight:400;margin-top:4px">${h(o[0].note)}</small></div>`}).join('')}</div>`}
+let pedVia='';
 function menu(){
   const T=(k,ancho)=>`<button type="button" class="tarea ${COLG[k]}${ancho?' ancho':''}" data-m="${k}"><b>${t('m_'+k)}</b><small>${t('d_'+k)}</small></button>`,sn=DB.sinLista().reduce((a,x)=>a+x[1],0),R=DB.s.res;
-  return`<h2>${t('queHacer')}</h2><div class="tareas">${T('ing')}${T('ven')}${T('res')}${T('mov')}${T('enr')}${T('con')}${T('inv',1)}${sn?T('col',1):''}</div>
+  return`<h2>${t('queHacer')}</h2>${porTiendas()}<div class="tareas">${T('ing')}${T('ven')}${T('res')}${T('mov')}${T('enr')}${T('con')}${T('inv',1)}${sn?T('col',1):''}</div>
   ${R.length?`<h3>${t('resAct')} (${num(R.length)})</h3>${R.map(x=>`<div class="lin">${foto(DB.prod(x.p))}<span><b>${num(x.n)} × ${nomP(DB.prod(x.p))}</b><small>${h(x.ref)}${x.qn?' · '+h(x.qn):''}${x.at?' · '+new Date(x.at).toLocaleDateString(LOC(),{day:'numeric',month:'short'}):''}</small></span><span class="dos"><button type="button" class="bt" data-re="${h(x.id)}">${t('entregar')}</button><button type="button" class="sec" data-ra="${h(x.id)}">${t(nueva===x.id?'seguroC':'anular')}</button></span></div>`).join('')}`:''}`;
 }
 function guia(){
@@ -270,10 +285,11 @@ function guia(){
     o+=dice({ing:'g_ing1',col:'g_col1',ven:'g_ven1',res:'g_res1',mov:'g_mov2'}[g.t]);
     if(g.t==='mov')o+=cajaSitio(g.a,'origen');
     if(g.it.length)o+=`<div class="bandeja"><small>${num(sumaG())} ${t('ud')}</small>${lineasG()}<p class="s" style="margin:8px 0">${t('varias')}</p></div>`+sig(g.t==='ven'?'aCoger':g.t==='res'?'sigue':g.t==='mov'?'aDonde2':'aGuardar');
+    if(g.t==='ven')o+=vias(g.via);if(g.t==='ing')o+=deHoja();
     if(g.t==='mov'){const Q=DB.de(g.a).filter(([p])=>!g.it.some(x=>x[0]===p));if(Q.length)o+=`<h3>${t('hayAqui')}</h3>${Q.length>1||!g.it.length?`<button type="button" class="sec" data-g="todo">${t('todoEsto')}</button>`:''}${Q.map(([p])=>filaP(DB.prod(p),'data-el').replace(/<em>.*?<\/em>/,`<em>${num(DB.cuanto(g.a,p))} ${t('ud')}</em>`)).join('')}`}
   }else if((g.t==='ing'||g.t==='col')&&p)o+=dice('g_sitio')+actual()+sugs(sugiere(p),k=>k?t('yaHay',num(k)):t('libre'))+`<p class="s" style="margin-top:12px">${t('oTocar')}</p>`;
   else if(g.t==='ven'&&p){
-    const C=coger(p),sn=DB.sin(p);o+=dice(C.length?'g_ven2':sn?'g_ven2s':'g_ven2n')+actual()+sugs(C.slice(0,6),k=>num(k)+' '+t('ud'))+(sn?`<button type="button" class="sec" data-g="sin" style="margin-top:12px">${t('cogidoSin',num(sn))}</button> `:'')+`<button type="button" class="sec" data-g="salta" style="margin-top:12px">${t('noAparece')}</button>`;
+    const C=coger(p),sn=DB.sin(p);o+=dice(C.length?'g_ven2':sn?'g_ven2s':'g_ven2n')+actual()+sugs(C.slice(0,6),k=>num(k)+' '+t('ud'))+(sn?`<button type="button" class="sec" data-g="sin" style="margin-top:12px">${t('cogidoSin',num(sn))}</button> `:'')+`<button type="button" class="sec" data-g="salta" style="margin-top:12px">${t('noAparece')}</button>`+vias(g.via);
   }else if(g.t==='res')o+=dice('g_res2')+`<form id="fref"><label class="l" for="ref">${t('refP')}<input type="text" id="ref" maxlength="80" autocomplete="off" value="${h(g.ref)}"></label><button class="bt">${t('reservar')}</button></form>`;
   else if(g.t==='mov')o+=g.s===1?dice('g_mov1'):cajaSitio(g.a,'origen')+`<div class="bandeja">${g.it.map(([p,n])=>`<div class="lin">${foto(DB.prod(p))}<b>${nomP(DB.prod(p))}</b><em class="cu">${num(n)}</em></div>`).join('')}</div>`+dice('g_mov3');
   else if(g.t==='enr'){
@@ -307,11 +323,11 @@ let ocupG=false;const una=async f=>{if(ocupG)return;ocupG=true;try{await f();if(
 function sitioG(l){
   if(g.fin)return abreLoc(l);
   if(g.t==='ing'||g.t==='col')return una(async()=>{
-    if(!g.it.length)return di(t('sinCaja'),1);const lote=g.it.slice(0,g.s===2?1:g.it.length),u=lote.reduce((a,x)=>a+x[1],0),de=lote.reduce((a,[p,n])=>a+(DB.sinId(p)?0:Math.max(0,n-DB.sin(p))),0);
-    await DB.trabaja(g.t==='col'?'colocado':'entrada',lote.map(([p,n])=>[p,null,l,n]),clave());g.it=g.it.slice(lote.length);g.n=(g.n||0)+u;g.de=(g.de||0)+de;grabaG();
-    if(g.it.length){di(t('okLG',num(u),l));mira(l)}else{mira(l);fin(t('finG',num(g.n))+(g.de?' '+t('sobra',num(g.de)):''))}
+    if(!g.it.length)return di(t('sinCaja'),1);const lote=g.it.slice(0,g.s===2?1:g.it.length),u=lote.reduce((a,x)=>a+x[1],0),de=lote.reduce((a,[p,n])=>a+(DB.sinId(p)||g.t==='ing'&&!g.ho?0:Math.max(0,n-DB.sin(p))),0);
+    await DB.trabaja(g.t==='col'?'colocado':'entrada',lote.map(([p,n])=>[p,null,l,n]),clave(),g.t==='ing'?{hoja:!!g.ho}:{});g.it=g.it.slice(lote.length);g.n=(g.n||0)+u;g.de=(g.de||0)+de;grabaG();
+    if(g.it.length){di(t('okLG',num(u),l));mira(l)}else{mira(l);fin(t('finG',num(g.n))+(g.t==='ing'&&!g.ho?' '+t('sumado')+(aTiendas().length?' '+t('yTiendas',aTiendas().join(' / ')):''):'')+(g.de?' '+t('sobra',num(g.de)):''))}
   });
-  if(g.t==='ven'){if(!g.it.length)return di(t('sinCaja'),1);if(g.s===1)ordenaV();return una(()=>coge(l))}
+  if(g.t==='ven'){if(!g.it.length)return di(t('sinCaja'),1);if(!g.via)return faltaVia();if(g.s===1)ordenaV();return una(()=>coge(l))}
   if(g.t==='res')return di(t('resSitio'),1);
   if(g.t==='mov'){
     if(g.s===1||(g.s===2&&!g.it.length)){if(!uds(l))return di(t('estaVacio',l),1);g.a=l;g.s=2;eco=null;suena('sitio');mira(l);return pinG()}
@@ -327,10 +343,11 @@ function sitioG(l){
 function ordenaV(){const o=Object.keys(locs()),k=p=>{const c=coger(p)[0];return c?o.indexOf(c[0]):999};g.it.sort((a,b)=>k(a[0])-k(b[0]));g.s=2} // recorrido por la casa
 async function coge(l){ // sin l: aún no tenía sitio
   const[p,n]=g.it[0],hay=l?DB.paraCoger(p).find(x=>x[0]===l)?.[1]||0:DB.sin(p);if(!hay)return di(t('noHay',l||t('sinUbi')),1);const k=Math.min(n,hay);
-  await DB.trabaja('venta',[[p,l,null,k]],clave(),{ref:g.ref,r:g.r});g.n=(g.n||0)+k;if(k===n)g.it.shift();else g.it[0][1]=n-k;g.k=null;grabaG();
+  await DB.trabaja('venta',[[p,l,null,k]],clave(),{ref:g.ref,r:g.r,via:g.via});g.n=(g.n||0)+k;if(k===n)g.it.shift();else g.it[0][1]=n-k;g.k=null;grabaG();
   if(g.it.length){eco={s:t('okLS',num(k),l||t('sinUbi'))};suena('sitio');general();pinG()}else finV();
 }
-const finV=()=>fin(t('finV',num(g.n))+' '+t('ventaS'));
+const faltaVia=()=>di(t('eligeV'),1);
+const finV=()=>fin(t('finV',num(g.n))+' '+txVia(g.via)+(g.via==='DIRECT'?' '+t('precioH'):''));
 const reservaG=()=>una(async()=>{const n=sumaG(),ref=g.ref;await DB.reserva(g.it.map(x=>x.slice(0,2)),ref,clave());g.it=[];fin(t('finR',num(n),ref))});
 const enroqueG=()=>una(async()=>{
   await DB.trabaja('enroque',[['la',g.a,g.b],['lb',g.b,g.a]].flatMap(([k,de,a])=>g[k].filter(x=>!x[2]).map(([p,n])=>[p,de,a,n])),clave());
@@ -341,11 +358,11 @@ function botonG(k){
   if(k==='des')return ultimo();if(!g)return;eco=null;
   if(k==='atras'){if(g.t==='ven'||g.s===3&&g.t==='mov')g.s--;else if(g.t==='enr'){g.s--;if(g.s===1)g.a=null;g.b=null}else if(g.t==='mov'){g.s=1;g.a=null;g.it=[]}else g.s=1;general();return pinG()}
   if(k==='todo'){g.it=DB.de(g.a).map(x=>[...x]);g.ult=null;suena('ok');return pinG()}
-  if(k==='sin')return una(()=>coge(null));
+  if(k==='sin')return g.via?una(()=>coge(null)):faltaVia();
   if(k==='salta'){g.it.shift();if(!g.it.length)return g.n?finV():empieza('menu');return pinG()}
   if(g.t==='enr')return g.s===3&&(g.la.some(x=>!x[2])||g.lb.some(x=>!x[2]))?enroqueG():di(t('nadaM'),1);
   if(!g.it.length)return di(t('sinCaja'),1);
-  if(g.t==='ven')ordenaV();else g.s++;general();pinG();$('cuerpo').scrollTop=0;
+  if(g.t==='ven'){if(!g.via)return faltaVia();ordenaV()}else g.s++;general();pinG();$('cuerpo').scrollTop=0;
 }
 function deshaceG(){ // tarjeta «deshacer»: primero la última caja leída; después, un paso atrás
   if(g.fin)return ultimo();
@@ -353,14 +370,18 @@ function deshaceG(){ // tarjeta «deshacer»: primero la última caja leída; de
   if(g.s>1)return botonG('atras');return ultimo();
 }
 // sonidos: se trabaja mirando el libro, no la pantalla
-let au;function suena(k){if(!son)return;try{au=au||new AudioContext();au.resume();const T=au.currentTime;({ok:[[1050,0,.09]],nuevo:[[1050,0,.07],[1400,.1,.07]],sitio:[[660,0,.08],[990,.09,.12]],mal:[[210,0,.18],[170,.22,.26]]}[k]).forEach(([f,a,d])=>{const o=au.createOscillator(),g=au.createGain();o.type=k==='mal'?'square':'sine';o.frequency.value=f;g.gain.setValueAtTime(k==='mal'?.09:.2,T+a);g.gain.exponentialRampToValueAtTime(.001,T+a+d);o.connect(g).connect(au.destination);o.start(T+a);o.stop(T+a+d)})}catch{}}
+let au;function suena(k){if(!son)return;try{au=au||new AudioContext();au.resume();const T=au.currentTime;({ok:[[1050,0,.09]],otra:[[1050,0,.06],[1050,.09,.06]],doble:[[420,0,.07]],nuevo:[[1050,0,.07],[1400,.1,.07]],sitio:[[660,0,.08],[990,.09,.12]],mal:[[210,0,.18],[170,.22,.26]]}[k]).forEach(([f,a,d])=>{const o=au.createOscillator(),g=au.createGain();o.type=k==='mal'?'square':'sine';o.frequency.value=f;g.gain.setValueAtTime(k==='mal'?.09:.2,T+a);g.gain.exponentialRampToValueAtTime(.001,T+a+d);o.connect(g).connect(au.destination);o.start(T+a);o.stop(T+a+d)})}catch{}}
 const di=(s,mal,sn)=>{suena(mal?'mal':sn||'sitio');eco={s,mal};if(tab==='escanear')V.escanear()};
+// un lector puede leer dos veces la misma etiqueta: lo repetido en menos de 1 s no cuenta y se avisa
+const REPE=1000;let ulC='',ulT=0;
+function repetido(c){const k=c.trim().toUpperCase(),n=Date.now(),si=k===ulC&&n-ulT<REPE;ulC=k;ulT=n;return si&&!/^(CMD-|USR-)/.test(azerty(k))&&!/^(CMD-|USR-)/.test(k)&&!/^\d{1,2}$/.test(k)}
 async function codigo(c){
-  if(!c.trim()||credencial(c))return;const m=MANDO[c.trim().toUpperCase()]||MANDO[azerty(c.trim())];desconocido=null;
+  if(!c.trim()||credencial(c))return;
+  if(tab==='escanear'&&repetido(c)){const p=resuelve(c).p||(inv?.ult&&DB.sinId(inv.ult)?inv.ult:'');suena('doble');eco={s:t('repe'),mas:p&&(enInv()&&inv?.ult===p||enG()&&g?.ult===p)?p:''};if(modoE==='menu'||modoE==='con')return;return V.escanear()}const m=MANDO[c.trim().toUpperCase()]||MANDO[azerty(c.trim())];desconocido=null;
   if(enInv()||enG()){
     const x=/^(?:CMD-X)?(\d{1,2})$/.exec(c.trim().toUpperCase())||/^CMD-X(\d{1,2})$/.exec(azerty(c.trim()));if(x&&+x[1])return enG()?cantidadG(+x[1]):cantidadI(+x[1]);
     if(m==='des'&&enG()&&g)return deshaceG();
-    if(m==='des'&&inv&&enInv()){if(inv.al){inv.al=false;inv.sig=null}else if(inv.ult){const i=inv.it.findIndex(y=>y[0]===inv.ult);if(i>=0){if(inv.base)inv.it[i][1]=inv.base;else inv.it.splice(i,1)}inv.ult=null}grabaI();return di(t('deshecho'))}
+    if(m==='des'&&inv&&enInv()){if(inv.cam)inv.cam=false;else if(inv.al){inv.al=false;inv.sig=null}else if(inv.ult){const i=inv.it.findIndex(y=>y[0]===inv.ult);if(i>=0){if(inv.base)inv.it[i][1]=inv.base;else inv.it.splice(i,1)}inv.ult=null}grabaI();return di(t('deshecho'))}
   }
   if(m==='fin'&&enG())return botonG('sig');
   if(m==='fin')return inv?cierraI(null,inv.al):di(t('primeroS'),1);
@@ -368,13 +389,19 @@ async function codigo(c){
   if(m){suena('ok');return empieza(m)}
   const r=resuelve(c);
   if(r.l){
-    if(modoE==='inv'){if(!inv)return abreI(r.l);if(inv.al)return di(t('decide'),1);return cierraI(r.l===inv.l?null:r.l)}
+    if(modoE==='inv'){if(!inv)return abreI(r.l);if(inv.al)return di(t('decide'),1);
+      if(inv.cam){const v=inv.l;inv.l=r.l;inv.cam=false;grabaI();mira(r.l);return di(t('cambiado',v,r.l))}
+      if(r.l===inv.l)return di(t('yaSitio',r.l));return cierraI(r.l)}
     return enG()?sitioG(r.l):abreLoc(r.l);
   }
   elige=r.el||null;if(r.el){eco=null;suena('nuevo');return V.escanear()}
-  if(r.no&&(enInv()||enG()&&g.t==='col')&&/^\d{8,14}$/.test(r.no))return enInv()?cajaI('e'+r.no):cajaG('e'+r.no);
+  if(r.no&&(enInv()||enG()&&g.t==='col')&&/^\d{8,14}$/.test(r.no)){
+    // se cuenta ya; el nombre llega en cuanto se encuentra
+    const k='e'+r.no;DB.reconoce(r.no).then(p=>{if(!p)return;const de=x=>{const it=x?.it,a=it?.find(y=>y[0]===k);if(!a)return;const b=it.find(y=>y[0]===p);if(b){b[1]+=a[1];it.splice(it.indexOf(a),1)}else a[0]=p;if(x.ult===k)x.ult=p,x.base+=b?b[1]-a[1]:0};de(inv);de(g);grabaI();grabaG();if(tab==='escanear'&&!$('cod')?.value)V.escanear()});
+    enInv()?cajaI(k):cajaG(k);if(r.k)enInv()?cantidadI(r.k):cantidadG(r.k);return}
   if(r.no&&/[A-ZÀ-Ý]{3}/.test(r.no)){const x=encuentra(c).slice(0,12);if(x.length){elige=x.map(p=>p.id);eco=null;suena('nuevo');return V.escanear()}}
   if(r.no&&(enInv()||!/^\d{8,14}$/.test(r.no)))return di(t('nada'),1);
+  if(r.no&&/^\d{12,13}$/.test(r.no)){eco={s:t('buscandoC')};if(tab==='escanear')V.escanear();const p=await DB.reconoce(r.no);if(p){await conProd(p);if(r.k)enG()&&cantidadG(r.k);return}}
   if(r.no){if(!/^[\w-]{3,40}$/.test(r.no))return di(t('nada'),1);desconocido=r.no;eco=null;suena('mal');return V.escanear()}
   await conProd(r.p);if(r.k)enInv()?cantidadI(r.k):enG()&&cantidadG(r.k);
 }
@@ -422,7 +449,7 @@ function pinta(){
   $('pista').textContent=t('sub');$('septxt').innerHTML=`${t('separar')}<span class="lg"> ${t('plantas')}</span>`;$('corte').textContent=t('dentro');$('inicio').textContent=t('inicio');$('gentes').textContent=t(conG?'figNo':'figSi');
   $('plantas').innerHTML=[[-1,'todo'],[2,'atico'],[1,'primera'],[0,'baja']].map(([f,k])=>`<button type="button" class="lad ${f<0?'az':'f'+f}" data-f="${f}">${t(k)}</button>`).join('');marca();
   const m={ejemplo:'modoEj',local:'modoNo',lento:'modoLento'}[DB.modo]||(DB.puede===false?'modoVer':'');$('modo').hidden=!m;if(m)$('modot').textContent=t(m);$('modob').hidden=DB.modo!=='ejemplo';$('modob').textContent=t('salir');
-  yoP();V[tab]();
+  yoP();if(tab!=='escanear')document.body.classList.remove('trabaja');V[tab]();
 }
 $('tabs').onclick=e=>{const k=e.target.dataset.t;if(k)ir(k)};
 $('modob').onclick=()=>{DB.ejemplo(false);inv=null;colaI=[];grabaI();g=null;grabaG();modoE='menu';ped={};hechos=[];grabaP();ir('casa')};
@@ -435,20 +462,24 @@ $('cuerpo').onclick=e=>{
   const b=e.target.closest('button');if(!b)return;const d=b.dataset;
   if(d.a)A[d.a]();else if(d.l)abreLoc(d.l);else if(d.p)abreProd(d.p);else if('fl'in d){filLoc=d.fl;pinta();$('cuerpo').scrollTop=0}
   else if('fq'in d){filQ=d.fq;pinta()}
-  else if(d.f){filtro=d.f;pinta()}else if(d.in){if(d.in==='fin')cierraI(null);else if(d.in==='si')cierraI(null,true);else if(d.in==='no'){inv.al=false;inv.sig=null;grabaI();pinta()}else if(d.in==='reint')envia();else if(Date.now()-segura<5000){segura=0;haz(()=>DB.ronda()).then(()=>pinta())}else{segura=Date.now();pinta()}}
+  else if(d.f){filtro=d.f;pinta()}else if(d.in){if(d.in==='fin')cierraI(null);else if(d.in==='si')cierraI(null,true);else if(d.in==='cam'){inv.cam=true;eco=null;grabaI();pinta()}else if(d.in==='nocam'){inv.cam=false;grabaI();pinta()}else if(d.in==='reabre'){inv={l:ultC.l,it:ultC.it,ult:null,base:0};ultC=null;eco=null;grabaI();mira(inv.l);pinta()}else if(d.in==='no'){inv.al=false;inv.sig=null;grabaI();pinta()}else if(d.in==='reint')envia();else if(Date.now()-segura<5000){segura=0;haz(()=>DB.ronda()).then(()=>pinta())}else{segura=Date.now();pinta()}}
   else if(d.ide)haz(()=>DB.identifica(sel.slice(1),d.ide),t('listo')).then(ok=>ok&&abreProd(d.ide));
   else if(d.m)empieza(d.m);else if(d.g)botonG(d.g);else if(d.gp)empieza(d.gp,d.gp==='mov'?{}:{it:[[sel,1]],ult:sel});
   else if(d.re){const x=DB.s.res.find(o=>o.id===d.re);if(x)empieza('ven',{s:2,it:[[x.p,x.n]],r:x.id,ref:x.ref})}
   else if(d.ra){if(nueva!==d.ra){nueva=d.ra;pinta()}else{nueva=0;const x=DB.s.res.find(o=>o.id===d.ra);if(x)haz(()=>DB.anula(x.id),t('anulada'))}}
   else if(d.son){son=!son;graba('bwSon',son);suena('ok');pinta()}
+  else if(d.mas){eco=null;ulC='';conProd(d.mas)}
   else if(d.sl)codigo(d.sl);
   else if(d.ad){fSug='';$('ba').value='';b.blur();haz(()=>DB.opera('colocado',d.ad,null,sel,1),t('okG',DB.prod(d.ad).t,sel))}
+  else if(d.cn){const v=d.cn.trim(),m=/(?:^|\s)(\d{3,7})$/.exec(v);let k;haz(async()=>{k=await DB.crea({t:v,set:m?m[1]:'',e:0})}).then(ok=>ok&&conProd(k))}
   else if(d.el){elige=null;conProd(d.el)}
   else if(d.vi){const c=desconocido;haz(()=>DB.ean(c,d.vi)).then(ok=>{if(ok){desconocido=null;conProd(d.vi)}})}
   else if(d.pe){aPed(d.pe);if(tab==='pedidos')pinta();else avisa(t('listo'))}
   else if(d.mv){fMov=fMov===d.mv?null:d.mv;pinta()}else if(d.de)haz(()=>DB.ean(d.de,''));
   else if(d.un){b.disabled=true;haz(()=>DB.deshace(DB.s.mov.find(m=>m.id===d.un))).then(()=>b.disabled=false)}
-  else if(d.rec){const[l,p,n]=d.rec.split('|');b.disabled=true;haz(()=>DB.opera('venta',p,l,null,+n)).then(ok=>{if(ok&&ped[p]){ped[p].ya=(ped[p].ya||0)+ +n;hechos.push({l,p,n:+n});grabaP()}if(tab==='pedidos')pinta()})}
+  else if(d.via){if(tab==='pedidos')pedVia=d.via;else if(g){g.via=d.via;eco=null;grabaG()}pinta()}
+  else if(d.ho){if(g){g.ho=+d.ho;grabaG()}pinta()}
+  else if(d.rec){const[l,p,n,on]=d.rec.split('|'),via=on||pedVia;if(!via){suena('mal');return avisa(t('eligeV'))}b.disabled=true;haz(()=>DB.opera('venta',p,l,null,+n,{via})).then(ok=>{if(ok&&ped[p]){ped[p].ya=(ped[p].ya||0)+ +n;hechos.push({l,p,n:+n});grabaP()}if(tab==='pedidos')pinta()})}
   else if(d.s){const i=b.parentNode.querySelector('input');i.value=Math.max(0,+i.value+ +d.s);cambia(i,500)}
 };
 $('cuerpo').addEventListener('change',e=>{if(e.target.matches('.paso input'))cambia(e.target,0)});

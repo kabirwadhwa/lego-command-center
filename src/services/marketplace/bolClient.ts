@@ -1,6 +1,7 @@
 /**
- * bol Retailer API client (v10 orders & shipments). READ ONLY: nothing is
- * changed on bol. https://api.bol.com/retailer/public/Retailer-API/
+ * bol Retailer API client (v10 orders & shipments, v11 offers). The only thing
+ * it changes on bol is the stock of an offer.
+ * https://api.bol.com/retailer/public/Retailer-API/
  *
  * Customer names and addresses are part of bol's answers. The types below
  * leave them out on purpose: the tool does not store or show them.
@@ -9,9 +10,11 @@
 const TOKEN_URL = "https://login.bol.com/token";
 const API_BASE = "https://api.bol.com/retailer";
 const MEDIA_TYPE = "application/vnd.retailer.v10+json";
+const OFFER_MEDIA_TYPE = "application/vnd.retailer.v11+json"; // v10 offers stop on 1 February 2027
 const MIN_GAP_MS = 300; // bol allows 4 calls per second
 const PAGE_SIZE = 50;
 const MAX_PAGES = 40;
+const MAX_OFFER_PAGES = 100;
 
 export interface BolReducedOrder {
   orderId: string;
@@ -48,6 +51,16 @@ export interface BolShipment {
   order?: { orderId?: string };
   shipmentItems?: { product?: { title?: string } }[];
   transport?: { transportEvents?: { eventCode: string; eventDateTime?: string }[] };
+}
+
+export interface BolOffer {
+  offerId: string;
+  ean: string;
+  reference?: string;
+  condition?: { category?: string };
+  fulfilment?: { method?: string };
+  /** `amount` is what we said we have; `correctedStock` is that without open and handled orders. */
+  stock?: { amount: number; correctedStock?: number; managedByRetailer?: boolean };
 }
 
 export class BolApiError extends Error {
@@ -118,7 +131,17 @@ export class BolClient {
     return body.access_token;
   }
 
-  private async get<T>(path: string, query: Record<string, string | number | undefined> = {}): Promise<T | null> {
+  private get<T>(path: string, query: Record<string, string | number | undefined> = {}, mediaType = MEDIA_TYPE): Promise<T | null> {
+    return this.call<T>("GET", path, query, mediaType);
+  }
+
+  private async call<T>(
+    method: "GET" | "PATCH",
+    path: string,
+    query: Record<string, string | number | undefined>,
+    mediaType: string,
+    body?: unknown
+  ): Promise<T | null> {
     const url = new URL(`${API_BASE}${path}`);
     for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, String(v));
 
@@ -127,11 +150,18 @@ export class BolClient {
       if (wait > 0) await sleep(wait);
       this.lastCallAt = Date.now();
       const res = await fetch(url.toString(), {
-        headers: { Authorization: `Bearer ${await this.authenticate()}`, Accept: MEDIA_TYPE },
+        method,
+        headers: {
+          Authorization: `Bearer ${await this.authenticate()}`,
+          Accept: mediaType,
+          ...(body === undefined ? {} : { "Content-Type": mediaType }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(30_000),
       });
+      if (res.status === 204) return null;
       if (res.ok) return (await res.json()) as T;
-      if (res.status === 404) return null;
+      if (res.status === 404 && method === "GET") return null;
       if (res.status === 401) this.token = null;
       const retryable = res.status === 401 || res.status === 429 || res.status >= 500;
       if (!retryable || attempt >= 3) throw new BolApiError(res.status, `bol ${path.split("/")[1]}: HTTP ${res.status}`);
@@ -173,4 +203,34 @@ export class BolClient {
   getShipment(shipmentId: string): Promise<BolShipment | null> {
     return this.get<BolShipment>(`/shipments/${encodeURIComponent(shipmentId)}`);
   }
+
+  /** All our own offers. */
+  async listOffers(): Promise<BolOffer[]> {
+    const out: BolOffer[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_OFFER_PAGES; page++) {
+      const body = await this.get<{ offers?: BolOffer[]; page?: { nextCursor?: string | null } }>("/offers", { "page-size": 100, cursor }, OFFER_MEDIA_TYPE);
+      out.push(...(body?.offers ?? []));
+      cursor = body?.page?.nextCursor ?? undefined;
+      if (!cursor) break;
+    }
+    return out;
+  }
+
+  getOffer(offerId: string): Promise<BolOffer | null> {
+    return this.get<BolOffer>(`/offers/${encodeURIComponent(offerId)}`, {}, OFFER_MEDIA_TYPE);
+  }
+
+  /** Changes only the stock of the offer; price, texts and delivery stay as they are. */
+  async setOfferStock(offerId: string, amount: number): Promise<void> {
+    await this.call("PATCH", `/offers/${encodeURIComponent(offerId)}`, {}, OFFER_MEDIA_TYPE, { stock: { amount } });
+  }
+}
+
+let envClient: BolClient | null = null;
+/** One client for the whole server, so its token and its pace are shared. */
+export function envBolClient(): BolClient {
+  if (!bolEnvConfigured()) throw new Error("bol is not configured. Add BOL_CLIENT_ID and BOL_CLIENT_SECRET in Railway.");
+  envClient ??= new BolClient(process.env.BOL_CLIENT_ID!.trim(), process.env.BOL_CLIENT_SECRET!.trim());
+  return envClient;
 }

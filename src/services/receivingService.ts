@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { ActorType, InventoryBalance, InventoryTransactionType, Prisma } from "@prisma/client";
 import { DomainError } from "@/services/inventoryService";
 import { normalizeScanCode } from "@/lib/scanCode";
+import { addBarcode, boxCode, productOfBarcode } from "@/services/barcodeService";
 import { assignAllToLocation, placeReceivedUnits } from "@/services/locationService";
 
 type Tx = Prisma.TransactionClient;
@@ -179,6 +180,7 @@ export async function receiveByBarcode(params: Actor & { code: string; location?
       OR: [
         { sku: { equals: code, mode: "insensitive" } },
         { product: { ean: code } },
+        { product: { barcodes: { some: { code: boxCode(code) } } } },
         { product: { setNumber: { equals: code, mode: "insensitive" } } },
       ],
     },
@@ -213,12 +215,9 @@ export async function linkBarcodeAndReceive(
     });
     if (!item) throw new DomainError("NOT_FOUND", "Purchase line not found.");
     const product = item.productVariant.product;
-    const clash = await tx.product.findFirst({ where: { ean: code, NOT: { id: product.id } } });
-    if (clash) throw new DomainError("VALIDATION_ERROR", `Barcode ${code} already belongs to ${clash.setNumber} ${clash.name}.`);
-    if (product.ean && product.ean !== code) {
-      throw new DomainError("VALIDATION_ERROR", `${product.setNumber} already has barcode ${product.ean}.`);
-    }
-    await tx.product.update({ where: { id: product.id }, data: { ean: code } });
+    const clash = await productOfBarcode(tx, code);
+    if (clash && clash.id !== product.id) throw new DomainError("VALIDATION_ERROR", `Barcode ${code} already belongs to ${clash.setNumber} ${clash.name}.`);
+    if (!clash) await addBarcode(tx, product, code, "SCAN");
     return receivePurchaseItem({ ...params, quantity: 1 }, tx);
   });
 }

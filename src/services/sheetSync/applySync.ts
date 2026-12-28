@@ -17,7 +17,7 @@ import { updateChannelStock } from "@/services/marketplace/channelStock";
 import {
   StockProblem,
   canonicalAccount,
-  carryPending,
+  carryScanned,
   checkStockDiscrepancies,
   lockStockSources,
   markLiveChange,
@@ -406,18 +406,20 @@ export async function runSheetSync(input: {
         if (!t && (protectedSet.has(v) || !(inSheet.has(v) || input.zeroMissing))) continue;
         const next = t?.qty ?? 0;
         const prev = sheetBefore.get(v) ?? 0;
-        // A new purchase in the sheet says nothing about units that were sold online: those stay off.
-        const bought = p.units < 0 ? Math.max(0, arrived.get(v) ?? 0) : 0;
-        const { carry, conflict } = before.length ? carryPending(prev, next - bought, p.units) : { carry: 0, conflict: false };
+        const { carry, arrived: waiting, conflict } = before.length
+          ? carryScanned(prev, next, Math.max(0, arrived.get(v) ?? 0), p)
+          : { carry: 0, arrived: 0, conflict: false };
         if (conflict) {
           conflicts.push({
             productVariantId: v,
-            text: `The Google Sheet went from ${prev} to ${next} after online sales or changes of ${p.units > 0 ? "+" : ""}${p.units}. The tool follows the sheet (${next}): check that they are in it.`,
+            text: `The Google Sheet went from ${prev} to ${next} after sales or changes of ${p.units > 0 ? "+" : ""}${p.units}. The tool follows the sheet (${next}): check that they are in it.`,
           });
         }
-        if (carry === 0) await tx.shopifyStockPending.delete({ where: { productVariantId: v } });
+        if (carry === 0 && waiting === 0) await tx.shopifyStockPending.delete({ where: { productVariantId: v } });
         else {
-          if (carry !== p.units) await tx.shopifyStockPending.update({ where: { productVariantId: v }, data: { units: carry } });
+          if (carry !== p.units || waiting !== p.arrived) {
+            await tx.shopifyStockPending.update({ where: { productVariantId: v }, data: { units: carry, arrived: waiting } });
+          }
           const qty = Math.max(0, next + carry);
           target.set(key, { v, a: company.id, qty, ...scaleCost(next, t?.kq ?? 0, t?.kt ?? 0, qty) });
           shopifyKept++;

@@ -155,6 +155,7 @@ export async function applyShopifyStockChanges(tx: Tx, changes: ShopifyStockChan
   const company = await canonicalAccount(tx, "COMPANY", "Vervliet Enterprises");
   const problems: StockProblem[] = [];
   let applied = 0;
+  const stockChange = new Map<string, number>();
 
   for (const [productVariantId, delta] of moved) {
     const [shop, pendingRow] = await Promise.all([
@@ -182,9 +183,10 @@ export async function applyShopifyStockChanges(tx: Tx, changes: ShopifyStockChan
       actorName: "Shopify",
       reason: reason ?? `${LIVE_CHANGE}${shopQty - delta} → ${shopQty}`,
     });
+    stockChange.set(productVariantId, change);
     applied++;
   }
-  await settlePlacements(tx, moved.map(([id]) => id));
+  await settlePlacements(tx, [...stockChange.keys()], stockChange);
   return { applied, problems };
 }
 

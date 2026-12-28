@@ -405,9 +405,13 @@ model StockLocation {
   kind        String? // FIXED | TEMPORARY | EXCEPTIONAL
   description String?
   notes       String?
+  maxUnits    Int       @default(0) // 0 = no maximum
+  verified    Boolean   @default(false) // Its position on the house plan was checked
+  countedAt   DateTime? // Last full count of this place
   createdAt   DateTime @default(now())
 
   placements StockPlacement[]
+  unknownBoxes UnknownBoxCount[]
 }
 
 // How many units of a variant physically sit at a location. Never changes stock totals:
@@ -424,6 +428,44 @@ model StockPlacement {
 
   @@unique([productVariantId, locationId])
   @@index([locationId])
+}
+
+// Boxes counted at a location whose barcode is not linked to a set yet.
+model UnknownBoxCount {
+  id         String        @id @default(uuid())
+  barcode    String
+  locationId String
+  location   StockLocation @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  quantity   Int
+
+  @@unique([barcode, locationId])
+}
+
+// History of boxes entering, leaving and changing places. `item` is a ProductVariant id,
+// or "e" + barcode for a box that is not identified yet.
+model PlacementMove {
+  id           String    @id @default(uuid())
+  type         String // STORE | TAKE_OUT | MOVE | COUNT | LEFT (stock went down, e.g. a sale)
+  item         String
+  fromLocation String?
+  toLocation   String?
+  quantity     Int
+  previous     Int? // COUNT: units registered before
+  actorId      String
+  actorName    String
+  undoneAt     DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([createdAt])
+}
+
+// The 3D house plan (walls and position of every location). Uploaded in the app, never stored in the
+// repository: it describes a private home. Single row, id "default".
+model HousePlan {
+  id             String    @id @default("default")
+  plan           Json
+  countStartedAt DateTime? // Places counted after this moment are done in the current stock count
+  updatedAt      DateTime  @updatedAt
 }
 
 // Generic Webhook & Marketplace Incoming Event Store (Idempotency)

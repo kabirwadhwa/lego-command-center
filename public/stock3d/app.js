@@ -536,7 +536,8 @@ function quien(){
   :`<div class="gente">${P.map(([k,x])=>`<button type="button" class="${COLP[(k-1)%COLP.length]}" data-qk="${h(k)}"><i>${editaP?'×':h(ini(x.n))}</i><b>${h(x.n)}</b></button>`).join('')}</div><p class="s">${t(editaP?'borraP':'oCred')}</p><div class="acc">${libre?`<button type="button" class="sec" data-qx="alta">${t('anadeP')}</button>`:''}<button type="button" class="sec" data-qx="edita">${t(editaP?'listoP':'quitar')}</button></div>`}
   <button type="button" class="volver" data-qx="mirar">${t('soloMirar')}</button></div>`;
   $('quien').hidden=false;
-  if($('falta2')){$('falta2').onsubmit=e=>{e.preventDefault();const n=$('pn').value.trim(),k=alta;if(n)haz(()=>DB.persona(k,n)).then(ok=>ok&&entra(k))};$('pn').focus()}
+  if($('falta2')){$('falta2').onsubmit=e=>{e.preventDefault();const n=$('pn').value.trim(),k=alta;if(credencial(n))return; // el lector escribe la credencial en el campo del nombre
+    if(/^CMD-/i.test(n)||/^CMD-/i.test(azerty(n))||locs()[n.toUpperCase()]){$('pn').value='';return}if(n)haz(()=>DB.persona(k,n)).then(ok=>ok&&entra(k))};$('pn').focus()}
 }
 let seguroP='';$('quien').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
   if(d.qk){if(!editaP)return entra(d.qk);if(seguroP!==d.qk){seguroP=d.qk;b.querySelector('b').textContent=t('seguroC');return}seguroP='';haz(()=>DB.persona(d.qk,'')).then(quien)}

@@ -229,9 +229,14 @@ async function barcodeMap(db: Tx | typeof prisma): Promise<Record<string, string
   return map;
 }
 
+/** Codes of cartons: how many sets one scan stands for. */
+async function cartons(db: Tx | typeof prisma): Promise<Record<string, number>> {
+  return Object.fromEntries((await db.productBarcode.findMany({ where: { units: { gt: 1 } }, select: { code: true, units: true } })).map((b) => [b.code, b.units]));
+}
+
 /** Everything that changes while people work. */
 export async function getHouseState() {
-  const [placements, unknown, locations, balances, moves, plan, codes, people, reservations, toPick, shops] = await Promise.all([
+  const [placements, unknown, locations, balances, moves, plan, codes, people, reservations, toPick, shops, units] = await Promise.all([
     prisma.stockPlacement.findMany({ select: { productVariantId: true, quantity: true, location: { select: { name: true } } } }),
     prisma.unknownBoxCount.findMany({ include: { location: { select: { name: true } } } }),
     prisma.stockLocation.findMany({ select: { name: true, notes: true, maxUnits: true, verified: true, countedAt: true, countedBy: true } }),
@@ -243,6 +248,7 @@ export async function getHouseState() {
     prisma.stockReservation.findMany({ orderBy: { createdAt: "asc" } }),
     prisma.placementMove.findMany({ where: stillToPick() }),
     shopState(),
+    cartons(prisma),
   ]);
   return {
     stock: [
@@ -254,6 +260,7 @@ export async function getHouseState() {
       locations.map((l) => [l.name, { cap: l.maxUnits, nota: l.notes ?? "", ver: l.verified, inv: l.countedAt?.getTime() ?? 0, qn: l.countedBy ?? "" }])
     ),
     codes,
+    units,
     /** Changes on their way to the shops, and why one does not get there. */
     shops,
     people: Object.fromEntries(people.map((p) => [p.id, { n: p.name, at: p.lastSeenAt?.getTime() ?? 0, l: p.location ?? "" }])),
@@ -585,14 +592,16 @@ export async function countPlace(params: Worker & { location: string; items: [st
     async (tx) => {
       await lockCounts(tx);
       const loc = await locationByName(tx, params.location);
-      const codes = await barcodeMap(tx);
+      const [codes, units] = await Promise.all([barcodeMap(tx), cartons(tx)]);
       const who = await workerName(tx, params.person);
       const target = new Map<string, number>();
       for (const [raw, n] of params.items) {
         if (typeof raw !== "string") throw new DomainError("VALIDATION_ERROR", "Invalid count.");
         const barcode = unknownBarcode(raw);
-        const item = (barcode && codes[barcode]) || raw;
-        target.set(item, (target.get(item) ?? 0) + checkUnits(n, 0));
+        const known = barcode && codes[barcode];
+        const item = known || raw;
+        // Counted before the code was known: these are cartons, not sets.
+        target.set(item, (target.get(item) ?? 0) + checkUnits(n, 0) * (known ? (units[barcode] ?? 1) : 1));
       }
       if (params.whole) {
         const [known, unknown] = await Promise.all([
@@ -616,18 +625,23 @@ export async function countPlace(params: Worker & { location: string; items: [st
 }
 
 /** Links a barcode to a set; boxes already counted under that barcode become boxes of that set. */
-export async function identifyBarcode(params: Actor & { barcode: string; item: string }) {
+export async function identifyBarcode(params: Actor & { barcode: string; item: string; units?: number }) {
+  const units = params.units ?? 1;
+  if (!Number.isInteger(units) || units < 1 || units > 200) throw new DomainError("VALIDATION_ERROR", "Quantity must be a whole number.");
   const v = await prisma.productVariant.findUnique({ where: { id: params.item }, include: { product: true } });
   if (!v) throw new DomainError("NOT_FOUND", "Item not found.");
-  await linkBarcode({ actorId: params.actorId, actorName: params.actorName, code: params.barcode, setNumber: v.product.setNumber });
+  await linkBarcode({ actorId: params.actorId, actorName: params.actorName, code: params.barcode, setNumber: v.product.setNumber, units });
   const problems: StockProblem[] = [];
   await prisma.$transaction(async (tx) => {
     await lockStockSources(tx);
     await lockCounts(tx);
     for (const c of await tx.unknownBoxCount.findMany({ where: { barcode: params.barcode } })) {
       const item = await lockItem(tx, v.id);
-      await changePlacement(tx, item, c.locationId, c.quantity);
+      await changePlacement(tx, item, c.locationId, c.quantity * units);
       await tx.unknownBoxCount.delete({ where: { id: c.id } });
+    }
+    if (units > 1) {
+      await tx.placementMove.updateMany({ where: { item: `e${params.barcode}` }, data: { quantity: { multiply: units }, previous: { multiply: units } } });
     }
     // Boxes that arrived or were sold before the code was known now count for the set.
     for (const m of await tx.placementMove.findMany({ where: { item: `e${params.barcode}`, undoneAt: null, type: { in: ["ARRIVED", "SALE"] } } })) {

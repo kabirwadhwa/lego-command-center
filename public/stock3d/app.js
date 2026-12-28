@@ -83,14 +83,15 @@ escanear(){
     <form id="fcod"><label class="l" for="cod">${t(enInv()&&(!inv||inv.cam)||enG()&&g&&g.s!==pasoCajas()?'codS':'codN')}<input type="text" id="cod" placeholder="${t('codH')}" autocomplete="off" autocapitalize="characters" enterkeyhint="done" spellcheck="false"></label><div class="sug" id="scod"></div></form>
   <div class="eco${eco?.mal?' mal':''}" role="status">${eco&&!(enInv()&&inv?.al&&eco.s===t('faltan',inv.l))?h(eco.s)+(eco.mas?` <button type="button" class="sec" data-mas="${h(eco.mas)}" style="margin-left:8px">${t('masUna')}</button>`:''):''}</div>
   ${elige?`<div class="nota"><b>${t('cualDe')}</b>${elige.map(i=>filaP(DB.prod(i),'data-el')).join('')}</div>`:''}
-  ${desconocido?`<div class="nota"><b>${t('nuevoC',h(desconocido))}</b><p>${t('nuevoCS')}</p><input type="search" id="bv" placeholder="${t('buscaP')}" aria-label="${t('buscaP')}" autocomplete="off"><div class="sug" id="sv"></div></div>`:''}
+  ${porUnir()?`<div class="nota" id="ncod"><b>${t('nuevoC',h(porUnir()))}</b><p>${t('nuevoCS')}</p><div class="cual"><input type="search" id="bv" placeholder="${t('buscaP')}" aria-label="${t('buscaP')}" autocomplete="off"><label class="l">${t('cajaDe')}<input type="number" id="bu" min="1" max="200" value="1"></label></div><div class="sug" id="sv"></div></div>`:''}
   <div class="acc">${navigator.mediaDevices?.getUserMedia?`<button class="sec" id="bcam" type="button">${t(cam?'camOff':'camara')}</button>`:''}<button class="sec" type="button" data-son="1" aria-pressed="${son}">${t(son?'sonSi':'sonNo')}</button></div><div id="vcam"></div>`;
-  if($('aqui')){$('aqui').append($('fcod'));const e=document.querySelector('#cuerpo .eco[role]');if(e)$('aqui').append(e)}
+  if($('aqui')){$('aqui').append($('fcod'));const e=document.querySelector('#cuerpo .eco[role]');if(e)$('aqui').append(e);if($('ncod'))$('aqui').append($('ncod'))}
   if(espReF||g?.fin&&enG())$('fcod').hidden=true;
   $('fcod').onsubmit=e=>{e.preventDefault();clearTimeout(tcod);const v=$('cod').value;$('cod').value='';codigo(v)};
   $('cod').oninput=e=>{clearTimeout(tcod);tcod=setTimeout(()=>{const v=e.target.value.trim();if($('scod'))$('scod').innerHTML=/[a-zÀ-ÿ]{3}|^\d{3,7}$/i.test(v)&&!/^\d-|^CMD/i.test(v)?(encuentra(v).slice(0,8).map(p=>filaP(p,'data-el')).join('')||(enInv()||enG()?`<button type="button" class="fila" data-cn="${h(v)}"><span class="foto">+</span><span><b>${t('creaN',h(v))}</b><small>${t('creaS')}</small></span><em></em></button>`:'')):''},280)};trasG();
   if($('bcam'))$('bcam').onclick=()=>cam?camCierra():camAbre();if(cam)$('vcam').append(cam.v),cam.v.play();
-  if(desconocido){$('bv').oninput=e=>$('sv').innerHTML=e.target.value.trim()?encuentra(e.target.value).slice(0,12).map(p=>filaP(p,'data-vi')).join(''):'';$('bv').focus()}else if(!cam&&!TACTIL&&!espReF)$('cod').focus({preventScroll:true});
+  if($('bv')){$('bv').oninput=cualVe;$('bv').onkeydown=cualEntra}
+  if(desconocido)$('bv').focus();else if(!cam&&!TACTIL&&!espReF)$('cod').focus({preventScroll:true});
 },
 pedidos(){
   const ls=Object.keys(ped);let o=`<h2>${t('pedT')}</h2><p class="s">${t('pedS')}</p><input type="search" id="bo" placeholder="${t('buscaP')}" aria-label="${t('buscaP')}" autocomplete="off"><div class="sug" id="so"></div>`;
@@ -150,7 +151,7 @@ function fichaProd(p){
   ${DB.sinId(p)?'':`<p class="s">${t('enTool',num(DB.enStock(p)))}${n>DB.enStock(p)?` · <span class="mal2">${t('deMas',num(n-DB.enStock(p)))}</span>`:''}</p>`}
   ${Object.hasOwn(DB.tn.q,q.id)?`<p><b class="${DB.tn.q[q.id]===n?'':'mal2'}">${t('segunS',num(DB.tn.q[q.id]))}</b>${DB.tn.s[q.id]?` <span class="s">· ${t('skuV',h(DB.tn.s[q.id]))}</span>`:''}</p>`:''}
   ${q.e?`<p class="s">${q.e.toLocaleString(LOC(),{style:'currency',currency:'EUR'})}${/^https:/.test(q.url||'')?` · <a href="${h(q.url)}" target="_blank" rel="noopener">${t('verT')}</a>`:''}</p>`:''}
-  ${DB.sinId(p)?`<div class="nota"><label class="l" for="bi" style="margin-top:0">${t('cualEs')}<input type="search" id="bi" placeholder="${t('buscaP')}" autocomplete="off"></label><div class="sug" id="si"></div></div>`:''}
+  ${DB.sinId(p)?`<div class="nota"><label class="l" for="bi" style="margin-top:0">${t('cualEs')}<input type="search" id="bi" placeholder="${t('buscaP')}" autocomplete="off"></label><label class="l">${t('cajaDe')}<input type="number" id="bu" min="1" max="200" value="1"></label><div class="sug" id="si"></div></div>`:''}
   <h3>${t('donde')}</h3>${s.map(([l,k])=>`<div class="lin" style="grid-template-columns:14px minmax(0,1fr) auto auto"><i class="pto ${L(l).est}"></i><button type="button" data-l="${l}"><b>${l}</b><small>${donde(l)}</small></button><em style="font-style:normal;font-weight:700">${num(k)}</em><button class="sec" data-mv="${l}" aria-expanded="${fMov===l}">${t('mover')}</button></div>${fMov===l?`<form class="nota" id="fm"><label class="l">${t('cuantos')}<input type="number" id="mn" min="1" max="${k}" value="${k}" required></label><label class="l">${t('aDonde')}<select id="md">${op(l)}</select></label><button class="bt">${t('mover')}</button></form>`:''}`).join('')||(sn?'':`<p class="s">${t('noEsta')}</p>`)}${sn?`<div class="lin" style="grid-template-columns:14px minmax(0,1fr) auto"><i class="pto" style="background:#0072ce"></i><span><b>${t('aSin',num(sn))}</b><small>${t('sinS')}</small></span><button type="button" class="sec" data-gp="col">${t('m_col')}</button></div>`:''}${rs.map(x=>`<p class="nota" style="margin:10px 0 0"><b>${t('reservadas',num(x.n))}</b> · ${h(x.ref)}</p>`).join('')}
   <div class="acc"><button type="button" class="bt lad ro" data-gp="ven">${t('m_ven')}</button><button type="button" class="bt lad f2" data-gp="res">${t('m_res')}</button><button type="button" class="bt lad ve" data-gp="ing">${t('m_ing')}</button></div>
   <label class="l">${t('guardarEn')}<select id="gn"><option value=""></option>${op()}</select></label>
@@ -172,7 +173,7 @@ const azerty=s=>[...s].map(c=>BE[c.toLowerCase()]??BE[c.toUpperCase()]??c).join(
 // quita los prefijos que añaden algunos lectores: ]C1, y 02+GTIN+37+cantidad de las cajas GS1
 function gtin(c){let k=0;c=c.replace(/^\][A-Z]\d/i,'');const m=c.length>=16&&/^0[12](\d{14})(?:37(\d{1,4}))?/.exec(c);if(m){c=m[1];k=+m[2]||0}return{c:c.replace(/^0(?=\d{13}$)/,'').replace(/^0(?=\d{12}$)/,''),k}}
 function resuelve(c0){
-  const g=gtin(c0.trim()),g2=gtin(azerty(c0.trim())),c=/^\d{8,14}$/.test(g2.c)?g2.c:g.c,o=resuelve1(c);if(!o.l&&(g2.k||g.k)>1)o.k=g2.k||g.k;return o;
+  const g=gtin(c0.trim()),g2=gtin(azerty(c0.trim())),c=/^\d{8,14}$/.test(g2.c)?g2.c:g.c,o=resuelve1(c);if(!o.l&&(g2.k||g.k)>1)o.k=g2.k||g.k;else if(o.p&&DB.trae(c)>1)o.k=DB.trae(c);return o;
 }
 function resuelve1(c){
   for(const s of[c.trim().toUpperCase(),azerty(c.trim())]){
@@ -219,9 +220,10 @@ function cierraI(sig,seguro){ // sig: sitio que se acaba de leer
 // los sitios contados se guardan en segundo plano; si falla la red, esperan en este aparato
 let enviando=false;async function envia(){
   if(enviando)return;enviando=true;falloI=false;
-  while(colaI.length){const c=colaI[0];try{if(DB.modo==='local')throw{code:'local'};await DB.cuenta(c.l,c.it,{q:c.q||'',qn:c.qn||''})}catch(e){if(e?.code==='quien'){enviando=false;return quien()}console.warn(e);falloI=true;break}colaI=colaI.filter(x=>x!==c);grabaI()}
+  while(colaI.length){const c=colaI[0];try{await DB.cuenta(c.l,c.it,{q:c.q||'',qn:c.qn||''})}catch(e){if(e?.code==='quien'){enviando=false;return quien()}console.warn(e);falloI=true;break}colaI=colaI.filter(x=>x!==c);grabaI()}
   enviando=false;if(falloI){suena('mal');setTimeout(envia,20000)}refresca();
 }
+addEventListener('online',()=>setTimeout(envia,300));
 function cajaI(p){
   if(!inv)return di(t('primeroS'),1);if(inv.al)return di(t('decide'),1);if(inv.cam)return di(t('escaneaB'),1);const otra=p===inv.ult;
   const i=inv.it.findIndex(x=>x[0]===p),n=i<0?0:inv.it[i][1];if(i>=0)inv.it.splice(i,1);
@@ -372,6 +374,28 @@ function deshaceG(){ // tarjeta «deshacer»: primero la última caja leída; de
 // sonidos: se trabaja mirando el libro, no la pantalla
 let au;function suena(k){if(!son)return;try{au=au||new AudioContext();au.resume();const T=au.currentTime;({ok:[[1050,0,.09]],otra:[[1050,0,.06],[1050,.09,.06]],doble:[[420,0,.07]],nuevo:[[1050,0,.07],[1400,.1,.07]],sitio:[[660,0,.08],[990,.09,.12]],mal:[[210,0,.18],[170,.22,.26]]}[k]).forEach(([f,a,d])=>{const o=au.createOscillator(),g=au.createGain();o.type=k==='mal'?'square':'sine';o.frequency.value=f;g.gain.setValueAtTime(k==='mal'?.09:.2,T+a);g.gain.exponentialRampToValueAtTime(.001,T+a+d);o.connect(g).connect(au.destination);o.start(T+a);o.stop(T+a+d)})}catch{}}
 const di=(s,mal,sn)=>{suena(mal?'mal':sn||'sitio');eco={s,mal};if(tab==='escanear')V.escanear()};
+/* código nuevo: se escribe el número de set y Enter, una sola vez. Un cartón marrón tiene código propio y dice además cuántos trae.
+   En el inventario la caja ya está contada: se puede seguir escaneando y ponerle nombre después */
+const porUnir=()=>desconocido||(enInv()&&inv&&!inv.al&&!inv.cam&&inv.ult&&DB.sinId(inv.ult)&&!DB.buscando(inv.ult.slice(1))?inv.ult.slice(1):'');
+function cualVe(){const v=$('bv').value.trim();$('sv').innerHTML=v?encuentra(v).slice(0,12).map(p=>filaP(p,'data-vi')).join('')||(v.length>2?`<button type="button" class="fila" data-vn="${h(v)}"><span class="foto">+</span><span><b>${t('creaN',h(v))}</b><small>${t('creaS')}</small></span><em></em></button>`:''):''}
+function cualEntra(e){
+  if(e.key!=='Enter')return;e.preventDefault();const v=$('bv').value.trim();if(!v)return;
+  if([v,azerty(v)].some(x=>/^(CMD|USR)-|\d{8}/i.test(x)||locs()[x.toUpperCase()])){$('bv').value='';return codigo(v)} // era el lector
+  const T=DB.todos().filter(p=>p.set===v),y=T.filter(p=>DB.tot(p.id)),x=y.length?y:T;if(x.length===1)une(x[0].id);else cualVe();
+}
+function une(p){
+  const c=porUnir(),u=Math.max(1,Math.min(200,Math.floor(+$('bu').value)||1));if(!c)return;
+  haz(()=>DB.ean(c,p,u)).then(ok=>{if(!ok)return;if(desconocido){desconocido=null;ulC='';return codigo(c)}nombra(c,p,u);suena('ok');V.escanear()});
+}
+// lo ya leído con un código desconocido pasa a su producto; u: cuántos trae cada caja
+function nombra(c,p,u=1){
+  const k='e'+c;for(const x of[inv,g]){const it=x?.it,a=it?.find(y=>y[0]===k);if(!a)continue;a[1]*=u;
+    const b=it.find(y=>y[0]===p),n=b?.[1]||0;if(b){b[1]+=a[1];it.splice(it.indexOf(a),1)}else a[0]=p;if(x.ult===k)x.ult=p,x.base=x.base*u+n}
+  grabaI();grabaG();
+}
+// el cuadrado de LEGO (DataMatrix) es un código interno, distinto en cada caja: ni se cuenta ni se une a un set
+const digito=c=>[...c].reverse().reduce((a,d,i)=>a+d*(i%2?3:1),0)%10===0;
+const interno=s=>/^\d+$/.test(s)?s.length>14||s.length>11&&!digito(s):s.length>4&&/\d/.test(s)&&!/[A-ZÀ-Ý]{3}/.test(s);
 // un lector puede leer dos veces la misma etiqueta: lo repetido en menos de 1 s no cuenta y se avisa
 const REPE=1000;let ulC='',ulT=0;
 function repetido(c){const k=c.trim().toUpperCase(),n=Date.now(),si=k===ulC&&n-ulT<REPE;ulC=k;ulT=n;return si&&!/^(CMD-|USR-)/.test(azerty(k))&&!/^(CMD-|USR-)/.test(k)&&!/^\d{1,2}$/.test(k)}
@@ -395,20 +419,21 @@ async function codigo(c){
     return enG()?sitioG(r.l):abreLoc(r.l);
   }
   elige=r.el||null;if(r.el){eco=null;suena('nuevo');return V.escanear()}
+  if(r.no&&interno(r.no))return di(t('internoL'),1);
   if(r.no&&(enInv()||enG()&&g.t==='col')&&/^\d{8,14}$/.test(r.no)){
     // se cuenta ya; el nombre llega en cuanto se encuentra
-    const k='e'+r.no;DB.reconoce(r.no).then(p=>{if(!p)return;const de=x=>{const it=x?.it,a=it?.find(y=>y[0]===k);if(!a)return;const b=it.find(y=>y[0]===p);if(b){b[1]+=a[1];it.splice(it.indexOf(a),1)}else a[0]=p;if(x.ult===k)x.ult=p,x.base+=b?b[1]-a[1]:0};de(inv);de(g);grabaI();grabaG();if(tab==='escanear'&&!$('cod')?.value)V.escanear()});
+    const k='e'+r.no;DB.reconoce(r.no).then(p=>{if(p)nombra(r.no,p);if(tab==='escanear'&&!$('cod')?.value&&!$('bv')?.value)V.escanear()});
     enInv()?cajaI(k):cajaG(k);if(r.k)enInv()?cantidadI(r.k):cantidadG(r.k);return}
   if(r.no&&/[A-ZÀ-Ý]{3}/.test(r.no)){const x=encuentra(c).slice(0,12);if(x.length){elige=x.map(p=>p.id);eco=null;suena('nuevo');return V.escanear()}}
   if(r.no&&(enInv()||!/^\d{8,14}$/.test(r.no)))return di(t('nada'),1);
   if(r.no&&/^\d{12,13}$/.test(r.no)){eco={s:t('buscandoC')};if(tab==='escanear')V.escanear();const p=await DB.reconoce(r.no);if(p){await conProd(p);if(r.k)enG()&&cantidadG(r.k);return}}
-  if(r.no){if(!/^[\w-]{3,40}$/.test(r.no))return di(t('nada'),1);desconocido=r.no;eco=null;suena('mal');return V.escanear()}
+  if(r.no){if(!/^[\w-]{3,40}$/.test(r.no)||/^\d-[A-Z]/.test(r.no))return di(t('nada'),1);desconocido=r.no;eco=null;suena('mal');return V.escanear()}
   await conProd(r.p);if(r.k)enInv()?cantidadI(r.k):enG()&&cantidadG(r.k);
 }
 async function conProd(p){return enInv()?cajaI(p):enG()?cajaG(p):abreProd(p)}
 // el lector escribe como un teclado: vale desde cualquier pantalla
 let buf='',ult=0;addEventListener('keydown',e=>{
-  if(/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.ctrlKey||e.metaKey||e.altKey)return;const n=performance.now();if(n-ult>120)buf='';ult=n;
+  if(/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.ctrlKey||e.metaKey||e.altKey)return;const n=e.timeStamp;if(n-ult>120)buf='';ult=n;
   if(e.key==='Enter'){if(buf.length>4){e.preventDefault();const c=buf;buf='';if(credencial(c)||!$('quien').hidden)return;if(tab!=='escanear')ir('escanear');codigo(c)}}else if(e.key.length===1)buf+=e.key});
 function camCierra(){if(!cam)return;clearInterval(cam.i);cam.z?.reset();cam.s.getTracks().forEach(x=>x.stop());cam=null;if(tab==='escanear')V.escanear()}
 async function camAbre(){
@@ -462,18 +487,19 @@ $('cuerpo').onclick=e=>{
   const b=e.target.closest('button');if(!b)return;const d=b.dataset;
   if(d.a)A[d.a]();else if(d.l)abreLoc(d.l);else if(d.p)abreProd(d.p);else if('fl'in d){filLoc=d.fl;pinta();$('cuerpo').scrollTop=0}
   else if('fq'in d){filQ=d.fq;pinta()}
-  else if(d.f){filtro=d.f;pinta()}else if(d.in){if(d.in==='fin')cierraI(null);else if(d.in==='si')cierraI(null,true);else if(d.in==='cam'){inv.cam=true;eco=null;grabaI();pinta()}else if(d.in==='nocam'){inv.cam=false;grabaI();pinta()}else if(d.in==='reabre'){inv={l:ultC.l,it:ultC.it,ult:null,base:0};ultC=null;eco=null;grabaI();mira(inv.l);pinta()}else if(d.in==='no'){inv.al=false;inv.sig=null;grabaI();pinta()}else if(d.in==='reint')envia();else if(Date.now()-segura<5000){segura=0;haz(()=>DB.ronda()).then(()=>pinta())}else{segura=Date.now();pinta()}}
-  else if(d.ide)haz(()=>DB.identifica(sel.slice(1),d.ide),t('listo')).then(ok=>ok&&abreProd(d.ide));
+  else if(d.f){filtro=d.f;pinta()}else if(d.in){if(d.in==='fin')cierraI(null);else if(d.in==='si')cierraI(null,true);else if(d.in==='cam'){inv.cam=true;eco=null;grabaI();pinta()}else if(d.in==='nocam'){inv.cam=false;grabaI();pinta()}else if(d.in==='reabre'){inv={l:ultC.l,it:ultC.it,ult:null,base:0};ultC=null;for(const[k]of[...inv.it])if(DB.alias(k)!==k)nombra(k.slice(1),DB.alias(k),DB.trae(k.slice(1)));eco=null;grabaI();mira(inv.l);pinta()}else if(d.in==='no'){inv.al=false;inv.sig=null;grabaI();pinta()}else if(d.in==='reint')envia();else if(Date.now()-segura<5000){segura=0;haz(()=>DB.ronda()).then(()=>pinta())}else{segura=Date.now();pinta()}}
+  else if(d.ide)haz(()=>DB.identifica(sel.slice(1),d.ide,Math.max(1,Math.min(200,Math.floor(+$('bu').value)||1))),t('listo')).then(ok=>ok&&abreProd(d.ide));
   else if(d.m)empieza(d.m);else if(d.g)botonG(d.g);else if(d.gp)empieza(d.gp,d.gp==='mov'?{}:{it:[[sel,1]],ult:sel});
   else if(d.re){const x=DB.s.res.find(o=>o.id===d.re);if(x)empieza('ven',{s:2,it:[[x.p,x.n]],r:x.id,ref:x.ref})}
   else if(d.ra){if(nueva!==d.ra){nueva=d.ra;pinta()}else{nueva=0;const x=DB.s.res.find(o=>o.id===d.ra);if(x)haz(()=>DB.anula(x.id),t('anulada'))}}
   else if(d.son){son=!son;graba('bwSon',son);suena('ok');pinta()}
-  else if(d.mas){eco=null;ulC='';conProd(d.mas)}
+  else if(d.mas){const c=ulC;eco=null;ulC='';codigo(c)}
   else if(d.sl)codigo(d.sl);
   else if(d.ad){fSug='';$('ba').value='';b.blur();haz(()=>DB.opera('colocado',d.ad,null,sel,1),t('okG',DB.prod(d.ad).t,sel))}
   else if(d.cn){const v=d.cn.trim(),m=/(?:^|\s)(\d{3,7})$/.exec(v);let k;haz(async()=>{k=await DB.crea({t:v,set:m?m[1]:'',e:0})}).then(ok=>ok&&conProd(k))}
   else if(d.el){elige=null;conProd(d.el)}
-  else if(d.vi){const c=desconocido;haz(()=>DB.ean(c,d.vi)).then(ok=>{if(ok){desconocido=null;conProd(d.vi)}})}
+  else if(d.vi)une(d.vi);
+  else if(d.vn){const v=d.vn.trim(),m=/(?:^|\s)(\d{3,7})$/.exec(v);let k;haz(async()=>{k=await DB.crea({t:v,set:m?m[1]:'',e:0})}).then(ok=>ok&&une(k))}
   else if(d.pe){aPed(d.pe);if(tab==='pedidos')pinta();else avisa(t('listo'))}
   else if(d.mv){fMov=fMov===d.mv?null:d.mv;pinta()}else if(d.de)haz(()=>DB.ean(d.de,''));
   else if(d.un){b.disabled=true;haz(()=>DB.deshace(DB.s.mov.find(m=>m.id===d.un))).then(()=>b.disabled=false)}

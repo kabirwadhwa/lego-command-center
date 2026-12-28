@@ -5,7 +5,7 @@ const API='/api/stock3d',CADA=10000;
 const TIPOS={STORE:'colocado',ARRIVED:'entrada',TAKE_OUT:'salida',SALE:'venta',MOVE:'traslado',SWAP:'enroque',COUNT:'recuento',LEFT:'ido',RESERVE:'reserva',CANCEL:'anulada'};
 const OPS=Object.fromEntries(Object.entries(TIPOS).map(([k,v])=>[v,k]));
 let modo='cargando',oy=()=>{},cola=Promise.resolve(),cat=new Map(),fecha='',etag='',turno=0,pide=null,per=null,puede=null,tn={at:0,q:{},s:{}},sku={};
-const nuevo=()=>({q:new Map(),mov:[],lug:{},ean:{},aj:{},enStock:{},res:[],per:{},ido:[],tnd:{on:[],open:[]}});
+const nuevo=()=>({q:new Map(),mov:[],lug:{},ean:{},uds:{},aj:{},enStock:{},res:[],per:{},ido:[],tnd:{on:[],open:[]}});
 let real=nuevo(),S=real;
 const pon=(l,p,n)=>{let m=S.q.get(l);if(!m)S.q.set(l,m=new Map());if(n>0)m.set(p,n);else m.delete(p)};
 const ent=v=>Math.max(0,Math.min(99999,Math.floor(Number(v)||0)));
@@ -45,7 +45,7 @@ async function refresca(){
   modo='listo';if(!r){if(antes!==modo)oy();return}
   etag=r.etag;const j=r.j;puede=j.canEdit;
   const vista=S;S=real;real.q=new Map();for(const[l,p,k]of j.stock)if(E.locs[l])pon(l,p,ent(k));S=vista;
-  Object.assign(real,{lug:j.places,ean:j.codes,enStock:j.onHand,res:j.reservations,per:j.people,ido:j.toPick,tnd:j.shops,aj:{inventario:{desde:j.countStartedAt}},mov:j.moves.map(m=>({...m,q:String(m.q),tp:TIPOS[m.tp]||m.tp}))});
+  Object.assign(real,{lug:j.places,ean:j.codes,uds:j.units,enStock:j.onHand,res:j.reservations,per:j.people,ido:j.toPick,tnd:j.shops,aj:{inventario:{desde:j.countStartedAt}},mov:j.moves.map(m=>({...m,q:String(m.q),tp:TIPOS[m.tp]||m.tp}))});
   if(j.stock.some(([,p])=>!cat.has(p)&&!/^e\d/.test(p)))await carga().catch(()=>{});
   oy();
 }
@@ -96,10 +96,11 @@ const pone=(l,p,n)=>{const an=cuanto(l,p);pon(l,p,n);if(an!==n)apunta({tp:'recue
 const recuento=(l,p,n)=>manda('count',{location:l,items:[[p,ent(n)]],whole:false},()=>pone(l,p,ent(n)));
 // recuento de un sitio: lo contado sustituye a lo que constaba. Repetirlo da el mismo resultado
 const cuenta=(l,its,x={})=>manda('count',{location:l,items:its,whole:true,...(x.q?{person:+x.q}:{})},()=>{
-  const m=new Map(de(l).map(([p])=>[p,0]));for(const[p,n]of its)m.set(alias(p),(m.get(alias(p))||0)+n);for(const[p,n]of m)pone(l,p,n);
+  const m=new Map(de(l).map(([p])=>[p,0]));for(const[p,n]of its)m.set(alias(p),(m.get(alias(p))||0)+n*(alias(p)!==p&&S.uds[p.slice(1)]||1));for(const[p,n]of m)pone(l,p,n);
   S.lug={...S.lug,[l]:{cap:0,nota:'',ver:false,...S.lug[l],inv:Date.now(),qn:x.qn||per?.n||''}}});
 // une un código desconocido con su producto y pasa allí todo lo contado
-const identifica=(c,p)=>manda('identify',{barcode:c,item:p},()=>{for(const[l,n]of sitios('e'+c)){pon(l,p,cuanto(l,p)+n);pon(l,'e'+c,0)}S.ean={...S.ean,[c]:p}});
+// k: unidades que trae la caja (un cartón marrón lleva varias)
+const identifica=(c,p,k=1)=>manda('identify',{barcode:c,item:p,units:k},()=>{for(const[l,n]of sitios('e'+c)){pon(l,p,cuanto(l,p)+n*k);pon(l,'e'+c,0)}S.ean={...S.ean,[c]:p};if(k>1)S.uds={...S.uds,[c]:k}});
 // código de fábrica desconocido: la herramienta lo busca en el catálogo de LEGO y lo recuerda. Devuelve el producto, o null
 const buscando=new Map();
 function reconoce(c){
@@ -122,7 +123,7 @@ const presente=(k,x)=>S===real&&S.per[k]?manda('presence',{id:+k,working:x.at>0}
 // ejemplo: reparto inventado, solo en memoria, para practicar
 function ejemplo(si){
   if(!si){S=real;return oy()}
-  S=nuevo();S.ean=real.ean;const az=n=>Math.floor(Math.random()*n),ps=[...cat.keys()];if(!ps.length)return oy();
+  S=nuevo();S.ean=real.ean;S.uds=real.uds;const az=n=>Math.floor(Math.random()*n),ps=[...cat.keys()];if(!ps.length)return oy();
   for(const l in E.locs){const k=E.locs[l],suelo=k.l.tipo==='Floor zone';if(az(10)<(k.l.est==='Exceptional'?6:1))continue;
     const n=2+az(suelo?5:8);for(let i=0;i<n;i++)pon(l,ps[az(ps.length)],1+az(k.l.est==='Exceptional'?3:suelo?9:5))}
   for(const m of S.q.values())for(const[p,n]of m)S.enStock[p]=(S.enStock[p]||0)+n;
@@ -134,7 +135,8 @@ return{carga,conecta,de,cuanto,total,sin,sinLista,tot,enStock,paraCoger,reservad
   entra:x=>{per=x},get per(){return per},get puede(){return puede},get tn(){return tn},get sku(){return sku},
   ronda:()=>manda('round',{},()=>S.aj={inventario:{desde:Date.now()}}),
   lugar:(k,v)=>manda('place',{location:k,...v},()=>S.lug={...S.lug,[k]:{inv:0,...S.lug[k],...v}}),
-  ean:(k,p)=>p?identifica(k,p):manda('unlink',{barcode:k},()=>{const o={...S.ean};delete o[k];S.ean=o}),
+  trae:c=>S.uds[c]||1,buscando:c=>buscando.has(c),
+  ean:(k,p,u)=>p?identifica(k,p,u):manda('unlink',{barcode:k},()=>{const o={...S.ean};delete o[k];S.ean=o}),
   crea:async v=>{if(S!==real){const k='x'+id();cat.set(k,{id:k,t:v.t,set:v.set,sku:'',e:0,shop:null});return k}const k=await manda('create',{name:v.t,setNumber:v.set});await carga();return k},
   get s(){return S},get modo(){return S!==real?'ejemplo':modo},get fecha(){return fecha},alCambiar:f=>oy=f};
 })();

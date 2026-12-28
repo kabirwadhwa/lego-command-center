@@ -478,6 +478,7 @@ model ProductBarcode {
   productId String
   product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
   source    String // SCAN | CATALOGUE
+  units     Int      @default(1) // Sets inside: a brown carton has a barcode of its own
   createdAt DateTime @default(now())
 
   @@index([productId])

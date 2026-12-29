@@ -4,7 +4,7 @@ jest.mock("@/services/notifications/pushService", () => ({ sendPush: jest.fn(asy
 
 import { prisma, pool } from "@/lib/prisma";
 import { doWork, getHouseState, recogniseBarcode, recogniseCounted, undoMove, countPlace, type SaleChannel, type WorkType } from "@/services/houseService";
-import { boxCode, isBoxBarcode, learnFromCache } from "@/services/barcodeService";
+import { barcodeTick, boxCode, isBoxBarcode, learnFromCache } from "@/services/barcodeService";
 import { BolClient } from "@/services/marketplace/bolClient";
 import { carryScanned, checkStockDiscrepancies } from "@/services/marketplace/shopifyStock";
 import { runShopifyStoreSync } from "@/services/marketplace/shopifyStoreSync";
@@ -319,6 +319,19 @@ describe("scans change stock everywhere", () => {
     catalogue.limit = false;
     await recogniseCounted();
     expect((await getHouseState()).stock.filter(([l]) => l === PLACE)).toEqual([[PLACE, item, 2]]);
+  });
+
+  test("barcodes are not learned in advance while someone is counting", async () => {
+    const quiet = new Date();
+    quiet.setUTCHours(22, 0, 0, 0);
+    await prisma.placementMove.updateMany({ data: { createdAt: new Date(quiet.getTime() - 5 * 3600_000) } });
+    await countPlace({ ...actor, location: PLACE, items: [[item, 1]], whole: true });
+    await prisma.placementMove.updateMany({ where: { type: "COUNT", actorId: "SYSTEM" }, data: { createdAt: new Date(quiet.getTime() - 3600_000) } });
+    await barcodeTick(quiet);
+    expect(catalogue.calls).toBe(0);
+    await prisma.placementMove.updateMany({ where: { type: "COUNT", actorId: "SYSTEM" }, data: { createdAt: new Date(quiet.getTime() - 5 * 3600_000) } });
+    await barcodeTick(quiet);
+    expect(catalogue.calls).toBeGreaterThan(0);
   });
 
   test("barcodes the catalogue already told us are used without asking again", async () => {

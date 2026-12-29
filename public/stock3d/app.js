@@ -80,7 +80,7 @@ escanear(){
   if(modoE==='menu'){$('cuerpo').innerHTML=menu()+`<div class="eco${eco?.mal?' mal':''}" role="status">${eco?h(eco.s):''}</div>`;return}
   const espReF=enG()&&g?.t==='res'&&g.s===2;
   $('cuerpo').innerHTML=`${enG()?guia():`<button class="volver" type="button" data-m="menu">${t('otraTarea')}</button><h2>${t('m_'+modoE)}</h2>${modoE==='inv'?(inv?'':`<p class="s">${t('sInv')}</p>`)+conteo():`<p class="orden1">${t('g_con')}</p>`}`}
-    <form id="fcod"><label class="l" for="cod">${t(enInv()&&(!inv||inv.cam)||enG()&&g&&g.s!==pasoCajas()?'codS':'codN')}<input type="text" id="cod" placeholder="${t('codH')}" autocomplete="off" autocapitalize="characters" enterkeyhint="done" spellcheck="false"></label><div class="sug" id="scod"></div></form>
+    <form id="fcod"><label class="l" for="cod">${t(enInv()&&(!inv||inv.cam)||enG()&&g&&g.s!==pasoCajas()?'codS':'codN')}<input type="text" id="cod" placeholder="${t('codH')}" autocomplete="off" autocapitalize="characters" enterkeyhint="done" spellcheck="false"></label><div class="sug" id="scod">${sugN?filaN(sugN):''}</div></form>
   <div class="eco${eco?.mal?' mal':''}" role="status">${eco&&!(enInv()&&inv?.al&&eco.s===t('mira1'))?h(eco.s)+(eco.mas?` <button type="button" class="sec" data-mas="${h(eco.mas)}" style="margin-left:8px">${t('masUna')}</button>`:''):''}</div>
   ${elige?`<div class="nota"><b>${t('cualDe')}</b>${elige.map(i=>filaP(DB.prod(i),'data-el')).join('')}</div>`:''}
   ${porUnir()?`<div class="nota" id="ncod"><b>${t('nuevoC',h(porUnir()))}</b><p>${t('nuevoCS')}</p><div class="cual"><input type="search" id="bv" placeholder="${t('buscaP')}" aria-label="${t('buscaP')}" autocomplete="off"><label class="l">${t('cajaDe')}<input type="number" id="bu" min="1" max="200" value="1"></label></div><div class="sug" id="sv"></div></div>`:''}
@@ -88,7 +88,7 @@ escanear(){
   if($('aqui')){$('aqui').append($('fcod'));const e=document.querySelector('#cuerpo .eco[role]');if(e)$('aqui').append(e);if($('ncod'))$('aqui').append($('ncod'));if($('nluego'))$('aqui').append($('nluego'))}
   if(espReF||g?.fin&&enG())$('fcod').hidden=true;
   $('fcod').onsubmit=e=>{e.preventDefault();clearTimeout(tcod);const v=$('cod').value;$('cod').value='';codigo(v)};
-  $('cod').oninput=e=>{clearTimeout(tcod);tcod=setTimeout(()=>{const v=e.target.value.trim();if($('scod'))$('scod').innerHTML=/[a-zÀ-ÿ]{3}|^\d{3,7}$/i.test(v)&&!/^\d-|^CMD/i.test(v)?(encuentra(v).slice(0,8).map(p=>filaP(p,'data-el')).join('')||(enInv()||enG()?`<button type="button" class="fila" data-cn="${h(v)}"><span class="foto">+</span><span><b>${t('creaN',h(v))}</b><small>${t('creaS')}</small></span><em></em></button>`:'')):''},280)};trasG();
+  $('cod').oninput=e=>{clearTimeout(tcod);tcod=setTimeout(()=>{const v=e.target.value.trim();if($('scod'))$('scod').innerHTML=/[a-zÀ-ÿ]{3}|^\d{3,7}$/i.test(v)&&!/^\d-|^CMD/i.test(v)?(encuentra(v).slice(0,8).map(p=>filaP(p,'data-el')).join('')||(enInv()||enG()?filaN(v):'')):''},280)};trasG();
   if($('bcam'))$('bcam').onclick=()=>cam?camCierra():camAbre();if(cam)$('vcam').append(cam.v),cam.v.play();
   if($('bv')){$('bv').oninput=cualVe;$('bv').onkeydown=cualEntra}
   if(desconocido)$('bv').focus();else if(!cam&&!TACTIL&&!espReF)$('cod').focus({preventScroll:true});
@@ -114,7 +114,8 @@ historial(){
 }};
 let tcod;const filaLoc=i=>{const n=uds(i),c=cap(i);return`<button class="fila" data-l="${i}"><i class="pto ${L(i).est}"></i><span><b>${i}</b><small>${tipo(L(i).tipo)} · ${t(ESTN[L(i).est])}${verif(i)?' · ?':''}</small></span><em${lleno(i)?' class="mal2"':''}>${n?num(n)+(c?' / '+num(c):''):`<span class="s" style="font-weight:400">${t('vacioS')}</span>`}</em></button>`};
 const filaP=(p,at='data-p')=>{const n=DB.tot(p.id);return`<button type="button" class="fila" ${at}="${h(p.id)}">${foto(p)}<span><b>${nomP(p)}</b><small>${p.e?p.e.toLocaleString(LOC(),{style:'currency',currency:'EUR'}):''}</small></span><em>${n?num(n)+' '+t('ud'):''}</em></button>`};
-const paso=(n,k,id)=>`<span class="paso"><button type="button" data-s="-1" data-k="${k}" data-id="${h(id)}" aria-label="−1">−</button><input type="number" min="0" inputmode="numeric" value="${n}" data-k="${k}" data-id="${h(id)}" aria-label="${t('unidades')}"><button type="button" data-s="1" data-k="${k}" data-id="${h(id)}" aria-label="+1">+</button></span>`;
+const filaN=v=>`<button type="button" class="fila" data-cn="${h(v)}"><span class="foto">+</span><span><b>${t('creaN',h(v))}</b><small>${t('creaS')}</small></span><em></em></button>`;
+let sugN='';const paso=(n,k,id)=>`<span class="paso"><button type="button" data-s="-1" data-k="${k}" data-id="${h(id)}" aria-label="−1">−</button><input type="number" min="0" inputmode="numeric" value="${n}" data-k="${k}" data-id="${h(id)}" aria-label="${t('unidades')}"><button type="button" data-s="1" data-k="${k}" data-id="${h(id)}" aria-label="+1">+</button></span>`;
 const sinIds=()=>[...new Set([...DB.s.q.values()].flatMap(m=>[...m.keys()]))].filter(DB.sinId);
 function listaP(){
   let o='';const q=busca.trim(),T=DB.todos();
@@ -393,7 +394,7 @@ let au;function suena(k){if(!son)return;try{au=au||new AudioContext();au.resume(
 const di=(s,mal,sn)=>{suena(mal?'mal':sn||'sitio');eco={s,mal};if(tab==='escanear')V.escanear()};
 /* código nuevo: se escribe el número de set y Enter, una sola vez. Un cartón marrón tiene código propio y dice además cuántos trae.
    En el inventario la caja ya está contada: se puede seguir escaneando y ponerle nombre después */
-const porUnir=()=>desconocido||(enInv()&&inv&&!inv.al&&!inv.cam&&inv.ult&&DB.sinId(inv.ult)&&!DB.buscando(inv.ult.slice(1))&&!DB.luego(inv.ult.slice(1))?inv.ult.slice(1):'');
+const porUnir=()=>desconocido||(enInv()&&inv&&!inv.al&&!inv.cam&&inv.ult&&DB.sinId(inv.ult)&&!DB.buscando(inv.ult.slice(1))?inv.ult.slice(1):'');
 // el catálogo no contesta ahora: la caja queda contada con su código y el nombre llega solo
 const notaL=()=>{const k=enInv()&&inv&&!inv.al&&!inv.cam?inv.ult:enG()?g?.ult:'',x=k&&DB.sinId(k)?DB.luego(k.slice(1)):null;return x?`<div class="nota" id="nluego">${t(x.hoy?'luegoH':'luegoP',new Date(DB.mediaN()).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}))}</div>`:''};
 /* Lo que está abierto en este aparato se pone al día solo: los códigos que ya tienen producto pasan a él
@@ -428,7 +429,7 @@ const interno=s=>/^\d+$/.test(s)?s.length>14||s.length>11&&!digito(s):s.length>4
 const REPE=1000;let ulC='',ulT=0;
 function repetido(c){const k=c.trim().toUpperCase(),n=Date.now(),si=k===ulC&&n-ulT<REPE;ulC=k;ulT=n;return si&&!/^(CMD-|USR-)/.test(azerty(k))&&!/^(CMD-|USR-)/.test(k)&&!/^\d{1,2}$/.test(k)}
 async function codigo(c){
-  if(!c.trim()||credencial(c))return;
+  if(!c.trim()||credencial(c))return;sugN='';
   if(tab==='escanear'&&repetido(c)){const p=resuelve(c).p||(inv?.ult&&DB.sinId(inv.ult)?inv.ult:'');suena('doble');eco={s:t('repe'),mas:p&&(enInv()&&inv?.ult===p||enG()&&g?.ult===p)?p:''};if(modoE==='menu'||modoE==='con')return;return V.escanear()}const m=MANDO[c.trim().toUpperCase()]||MANDO[azerty(c.trim())];desconocido=null;
   if(enInv()||enG()){
     const x=/^(?:CMD-X)?(\d{1,2})$/.exec(c.trim().toUpperCase())||/^CMD-X(\d{1,2})$/.exec(azerty(c.trim()));if(x&&+x[1])return enG()?cantidadG(+x[1]):cantidadI(+x[1]);
@@ -453,6 +454,8 @@ async function codigo(c){
     const k='e'+r.no;DB.reconoce(r.no).then(p=>{if(p)nombra(r.no,p);if(tab==='escanear'&&!$('cod')?.value&&!$('bv')?.value)V.escanear()});
     enInv()?cajaI(k):cajaG(k);if(r.k)enInv()?cantidadI(r.k):cantidadG(r.k);return}
   if(r.no&&/[A-ZÀ-Ý]{3}/.test(r.no)){const x=encuentra(c).slice(0,12);if(x.length){elige=x.map(p=>p.id);eco=null;suena('nuevo');return V.escanear()}}
+  // un número de set que la herramienta no tiene: se ofrece añadirlo ahí mismo
+  if(r.no&&(enInv()||enG())&&/^\d{4,7}$/.test(r.no)){sugN=r.no;return di(t('noTengo',r.no),1)}
   if(r.no&&(enInv()||!/^\d{8,14}$/.test(r.no)))return di(t('nada'),1);
   if(r.no&&/^\d{12,13}$/.test(r.no)){eco={s:t('buscandoC')};if(tab==='escanear')V.escanear();const p=await DB.reconoce(r.no);if(p){await conProd(p);if(r.k)enG()&&cantidadG(r.k);return}}
   if(r.no){if(!/^[\w-]{3,40}$/.test(r.no)||/^\d-[A-Z]/.test(r.no))return di(t('nada'),1);desconocido=r.no;eco=null;suena('mal');return V.escanear()}
@@ -524,7 +527,7 @@ $('cuerpo').onclick=e=>{
   else if(d.mas){const c=ulC;eco=null;ulC='';codigo(c)}
   else if(d.sl)codigo(d.sl);
   else if(d.ad){fSug='';$('ba').value='';b.blur();haz(()=>DB.opera('colocado',d.ad,null,sel,1),t('okG',DB.prod(d.ad).t,sel))}
-  else if(d.cn){const v=d.cn.trim(),m=/(?:^|\s)(\d{3,7})$/.exec(v);let k;haz(async()=>{k=await DB.crea({t:v,set:m?m[1]:'',e:0})}).then(ok=>ok&&conProd(k))}
+  else if(d.cn){sugN='';const v=d.cn.trim(),m=/(?:^|\s)(\d{3,7})$/.exec(v);let k;haz(async()=>{k=await DB.crea({t:v,set:m?m[1]:'',e:0})}).then(ok=>ok&&conProd(k))}
   else if(d.el){elige=null;conProd(d.el)}
   else if(d.vi)une(d.vi);
   else if(d.vn){const v=d.vn.trim(),m=/(?:^|\s)(\d{3,7})$/.exec(v);let k;haz(async()=>{k=await DB.crea({t:v,set:m?m[1]:'',e:0})}).then(ok=>ok&&une(k))}
@@ -546,7 +549,7 @@ function cambia(i,ms){const{k,id}=i.dataset,n=Math.max(0,Math.floor(+i.value||0)
   clearTimeout(pend[id]);pend[id]=setTimeout(()=>{const[l,p]=id.split('~');haz(()=>DB.recuento(l,p,n)).finally(()=>{delete pend[id];refresca()});},ms)}
 function ocupado(){const a=document.activeElement;return Object.keys(pend).length||(a&&$('cuerpo').contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.id!=='cod')}
 let rt;function refresca(){cancelAnimationFrame(rt);rt=requestAnimationFrame(()=>{E.cajas();hacePins();
-  if(ocupado()){if($('lp'))listaP();else ocu=true;return}ocu=false;const y=$('cuerpo').scrollTop,det=$('cuerpo').querySelector('details')?.open,cv=$('cod')?.value;pinta();if(det&&$('cuerpo').querySelector('details'))$('cuerpo').querySelector('details').open=true;if(cv&&$('cod'))$('cod').value=cv;$('cuerpo').scrollTop=y})}
+  if(ocupado()){if($('lp'))listaP();else ocu=true;return}ocu=false;const y=$('cuerpo').scrollTop,det=$('cuerpo').querySelector('details')?.open,cv=$('cod')?.value;pinta();if(det&&$('cuerpo').querySelector('details'))$('cuerpo').querySelector('details').open=true;if(cv&&$('cod')){$('cod').value=cv;$('cod').oninput({target:$('cod')})}$('cuerpo').scrollTop=y})}
 let ocu=false;$('cuerpo').addEventListener('focusout',()=>setTimeout(()=>ocu&&!ocupado()&&refresca(),60));
 
 /* ---------- quién trabaja ----------

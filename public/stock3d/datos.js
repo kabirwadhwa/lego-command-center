@@ -1,10 +1,10 @@
 // Datos: lee y guarda en la herramienta (/api/stock3d). Las cajas y sus sitios son los mismos que en Locations.
 // Cada cambio tiene también su efecto aquí, para verlo al momento; el modo de ejemplo solo usa ese efecto.
 const DB=(()=>{
-const API='/api/stock3d',CADA=10000;
+const API='/api/stock3d',CADA=5000;
 const TIPOS={STORE:'colocado',ARRIVED:'entrada',TAKE_OUT:'salida',SALE:'venta',MOVE:'traslado',SWAP:'enroque',COUNT:'recuento',LEFT:'ido',RESERVE:'reserva',CANCEL:'anulada'};
 const OPS=Object.fromEntries(Object.entries(TIPOS).map(([k,v])=>[v,k]));
-let modo='cargando',oy=()=>{},cola=Promise.resolve(),cat=new Map(),fecha='',etag='',turno=0,pide=null,per=null,puede=null,tn={at:0,q:{},s:{}},sku={};
+let modo='cargando',oy=()=>{},cola=Promise.resolve(),cat=new Map(),fecha='',etag='',turno=0,pide=null,per=null,puede=null,tn={at:0,q:{},s:{}},sku={},nombres='';
 const nuevo=()=>({q:new Map(),mov:[],lug:{},ean:{},uds:{},aj:{},enStock:{},res:[],per:{},ido:[],tnd:{on:[],open:[]}});
 let real=nuevo(),S=real;
 const pon=(l,p,n)=>{let m=S.q.get(l);if(!m)S.q.set(l,m=new Map());if(n>0)m.set(p,n);else m.delete(p)};
@@ -35,7 +35,7 @@ async function pregunta(url,o){
 }
 // plano de la casa y productos
 async function carga(){
-  const{j}=await pregunta(API+'?part=catalog');cat=new Map(j.products.map(p=>[p.id,p]));fecha=j.shopDate;sku=Object.fromEntries(j.products.map(p=>[p.sku,p.id]));
+  const{j}=await pregunta(API+'?part=catalog');cat=new Map(j.products.map(p=>[p.id,p]));nombres=j.names;fecha=j.shopDate;sku=Object.fromEntries(j.products.map(p=>[p.sku,p.id]));
   tn={at:fecha?+new Date(fecha):0,q:Object.fromEntries(j.products.filter(p=>p.shop!==null).map(p=>[p.id,p.shop])),s:Object.fromEntries(j.products.map(p=>[p.id,p.sku]))};
   return j.plan;
 }
@@ -46,7 +46,8 @@ async function refresca(){
   etag=r.etag;const j=r.j;puede=j.canEdit;
   const vista=S;S=real;real.q=new Map();for(const[l,p,k]of j.stock)if(E.locs[l])pon(l,p,ent(k));S=vista;
   Object.assign(real,{lug:j.places,ean:j.codes,uds:j.units,enStock:j.onHand,res:j.reservations,per:j.people,ido:j.toPick,tnd:j.shops,aj:{inventario:{desde:j.countStartedAt}},mov:j.moves.map(m=>({...m,q:String(m.q),tp:TIPOS[m.tp]||m.tp}))});
-  if(j.stock.some(([,p])=>!cat.has(p)&&!/^e\d/.test(p)))await carga().catch(()=>{});
+  // un set nuevo o con otro nombre: se vuelve a leer el catálogo
+  if(j.names!==nombres)await carga().catch(()=>{});
   oy();
 }
 const pronto=(ms=250)=>{clearTimeout(pide);pide=setTimeout(vuelta,ms)};
@@ -102,12 +103,16 @@ const cuenta=(l,its,x={})=>manda('count',{location:l,items:its,whole:true,...(x.
 // k: unidades que trae la caja (un cartón marrón lleva varias)
 const identifica=(c,p,k=1)=>manda('identify',{barcode:c,item:p,units:k},()=>{for(const[l,n]of sitios('e'+c)){pon(l,p,cuanto(l,p)+n*k);pon(l,'e'+c,0)}S.ean={...S.ean,[c]:p};if(k>1)S.uds={...S.uds,[c]:k}});
 // código de fábrica desconocido: la herramienta lo busca en el catálogo de LEGO y lo recuerda. Devuelve el producto, o null
-const buscando=new Map();
+// luego: el catálogo no pudo contestar; se le vuelve a preguntar solo. nadie: no lo conoce
+const buscando=new Map(),luego=new Map(),nadie=new Set();
+const mediaN=()=>new Date().setUTCHours(24,0,15,0);
+const aplaza=(c,hoy)=>luego.set(c,{hoy,at:hoy?Math.min(Date.now()+3e5,mediaN()):Date.now()+2e4});
+const porPreguntar=a=>a.filter(c=>/^\d{12,13}$/.test(c)&&!S.ean[c]&&!nadie.has(c)&&!buscando.has(c)&&(luego.get(c)?.at||0)<=Date.now());
 function reconoce(c){
   if(!vivo()||!/^\d{12,13}$/.test(c))return Promise.resolve(null);if(S.ean[c])return Promise.resolve(S.ean[c]);if(buscando.has(c))return buscando.get(c);
   const r=pregunta(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'recognise',barcode:c})}).then(async({j})=>{
-    if(j.data?.status!=='FOUND')return null;if(!cat.has(j.data.item))await carga();real.ean={...real.ean,[c]:j.data.item};etag='';pronto();return j.data.item;
-  }).catch(e=>{console.warn(e);return null}).finally(()=>buscando.delete(c));
+    const e=j.data?.status;if(e==='LATER'){aplaza(c,j.data.today);return null}luego.delete(c);if(e!=='FOUND'){nadie.add(c);return null}if(!cat.has(j.data.item))await carga();real.ean={...real.ean,[c]:j.data.item};etag='';pronto();return j.data.item;
+  }).catch(e=>{console.warn(e);if(!real.ean[c])aplaza(c,false);return null}).finally(()=>buscando.delete(c));
   buscando.set(c,r);return r;
 }
 const deshace=m=>manda('undo',{id:m.id},()=>{
@@ -135,7 +140,7 @@ return{carga,conecta,de,cuanto,total,sin,sinLista,tot,enStock,paraCoger,reservad
   entra:x=>{per=x},get per(){return per},get puede(){return puede},get tn(){return tn},get sku(){return sku},
   ronda:()=>manda('round',{},()=>S.aj={inventario:{desde:Date.now()}}),
   lugar:(k,v)=>manda('place',{location:k,...v},()=>S.lug={...S.lug,[k]:{inv:0,...S.lug[k],...v}}),
-  trae:c=>S.uds[c]||1,buscando:c=>buscando.has(c),
+  trae:c=>S.uds[c]||1,buscando:c=>buscando.has(c),luego:c=>S.ean[c]?null:luego.get(c),porPreguntar,mediaN,
   ean:(k,p,u)=>p?identifica(k,p,u):manda('unlink',{barcode:k},()=>{const o={...S.ean};delete o[k];S.ean=o}),
   crea:async v=>{if(S!==real){const k='x'+id();cat.set(k,{id:k,t:v.t,set:v.set,sku:'',e:0,shop:null});return k}const k=await manda('create',{name:v.t,setNumber:v.set});await carga();return k},
   get s(){return S},get modo(){return S!==real?'ejemplo':modo},get fecha(){return fecha},alCambiar:f=>oy=f};

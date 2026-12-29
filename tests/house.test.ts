@@ -313,7 +313,10 @@ describe("3D house", () => {
       const before = await placed();
       expect(before).toEqual({ [`${A} set`]: 1 });
       limit = false;
+      const names = (await getHouseState()).names;
+      expect((await getHouseCatalog()).names).toBe(names);
       await nameSets();
+      expect((await getHouseState()).names).not.toBe(names); // open pages read the new name by themselves
       expect(await productName()).toBe("Catalogue name");
       expect(await placed()).toEqual(before);
     } finally {

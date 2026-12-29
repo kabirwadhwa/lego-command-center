@@ -81,7 +81,7 @@ escanear(){
   const espReF=enG()&&g?.t==='res'&&g.s===2;
   $('cuerpo').innerHTML=`${enG()?guia():`<button class="volver" type="button" data-m="menu">${t('otraTarea')}</button><h2>${t('m_'+modoE)}</h2>${modoE==='inv'?(inv?'':`<p class="s">${t('sInv')}</p>`)+conteo():`<p class="orden1">${t('g_con')}</p>`}`}
     <form id="fcod"><label class="l" for="cod">${t(enInv()&&(!inv||inv.cam)||enG()&&g&&g.s!==pasoCajas()?'codS':'codN')}<input type="text" id="cod" placeholder="${t('codH')}" autocomplete="off" autocapitalize="characters" enterkeyhint="done" spellcheck="false"></label><div class="sug" id="scod"></div></form>
-  <div class="eco${eco?.mal?' mal':''}" role="status">${eco&&!(enInv()&&inv?.al&&eco.s===t('faltan',inv.l))?h(eco.s)+(eco.mas?` <button type="button" class="sec" data-mas="${h(eco.mas)}" style="margin-left:8px">${t('masUna')}</button>`:''):''}</div>
+  <div class="eco${eco?.mal?' mal':''}" role="status">${eco&&!(enInv()&&inv?.al&&eco.s===t('mira1'))?h(eco.s)+(eco.mas?` <button type="button" class="sec" data-mas="${h(eco.mas)}" style="margin-left:8px">${t('masUna')}</button>`:''):''}</div>
   ${elige?`<div class="nota"><b>${t('cualDe')}</b>${elige.map(i=>filaP(DB.prod(i),'data-el')).join('')}</div>`:''}
   ${porUnir()?`<div class="nota" id="ncod"><b>${t('nuevoC',h(porUnir()))}</b><p>${t('nuevoCS')}</p><div class="cual"><input type="search" id="bv" placeholder="${t('buscaP')}" aria-label="${t('buscaP')}" autocomplete="off"><label class="l">${t('cajaDe')}<input type="number" id="bu" min="1" max="200" value="1"></label></div><div class="sug" id="sv"></div></div>`:''}
   <div class="acc">${navigator.mediaDevices?.getUserMedia?`<button class="sec" id="bcam" type="button">${t(cam?'camOff':'camara')}</button>`:''}<button class="sec" type="button" data-son="1" aria-pressed="${son}">${t(son?'sonSi':'sonNo')}</button></div><div id="vcam"></div>`;
@@ -190,30 +190,47 @@ const MANDO={'CMD-IN':'ing','CMD-OUT':'ven','CMD-MOVE':'mov','CMD-RESERVE':'res'
 const enInv=()=>tab==='escanear'&&modoE==='inv',hecho=l=>(DB.s.lug[l]?.inv||0)>(DB.s.aj.inventario?.desde||0)||colaI.some(c=>c.l===l);
 const grabaI=()=>{graba('bwInv',inv);graba('bwCola',colaI)},sumaI=()=>inv.it.reduce((a,x)=>a+x[1],0);
 function proximo(l){const o=Object.keys(locs()),i=o.indexOf(l);return[...o.slice(i+1),...o.slice(0,Math.max(i,0))].find(x=>!hecho(x)&&x!==l)}
-const faltaI=()=>DB.de(inv.l).filter(([p])=>!inv.it.some(x=>DB.alias(x[0])===p));
+// lo guardado de un sitio, también si aún espera la red en este aparato
+const guardado=l=>(colaI.find(c=>c.l===l)?.it||DB.de(l)).filter(x=>x[1]).map(x=>[...x]),uI=a=>a.reduce((n,x)=>n+x[1],0);
+const enSets=(a,p)=>a.reduce((n,[k,m])=>n+(DB.alias(k)===DB.alias(p)?m*(DB.alias(k)!==k&&DB.trae(k.slice(1))||1):0),0);
+// lo que bajaría si lo contado sustituye a lo guardado: [producto, guardado, contado]
+const bajaI=()=>guardado(inv.l).map(([p])=>[p,enSets(guardado(inv.l),p),enSets(inv.it,p)]).filter(([,a,b])=>b<a);
+/* Un sitio ya contado se abre con lo guardado puesto (inv.s): lo que se lee se suma. "Contar de cero" lo quita y deja solo lo leído */
+const masI=()=>inv.s?inv.it.map(([p,n])=>[p,n-enSets(inv.s,p)]).filter(x=>x[1]>0):inv.it;
+function sumaS(){const s=guardado(inv.l),o=s.map(x=>[...x]);
+  for(const[p,n]of inv.it){const i=o.findIndex(x=>x[0]===p),y=i<0?0:o.splice(i,1)[0][1];o.push([p,y+n]);if(p===inv.ult)inv.base+=y}
+  inv.it=o;inv.s=s;for(const[k]of[...o])if(DB.alias(k)!==k)nombra(k.slice(1),DB.alias(k),DB.trae(k.slice(1)))}
+function deCero(){const u=inv.ult;inv.it=masI();if(u)inv.base=Math.max(0,inv.base-enSets(inv.s,u));if(!inv.it.some(x=>x[0]===u))inv.ult=null;inv.s=null}
 function conteo(){
   const T=Object.keys(locs()),k=T.filter(hecho).length,sg=proximo(inv?.l||ultL);
   let o=colaI.length&&falloI?`<div class="eco mal">${t('porGuardar',colaI.length)} <button type="button" class="sec" data-in="reint" style="margin-left:8px">${t('reintenta')}</button></div>`:'';
   const tope=(l,b,sub,x='')=>`<div class="fijo${l?'':' libre'}"><span><small>${t(l?'sitioF':'sitio')}</small><b>${b}</b><small>${sub}</small></span>${x}</div>`;
   if(!inv){
     o+=sg?tope(0,t('faltaS'),`${t('siguiente')}: <strong>${sg}</strong> · ${donde(sg)}`,`<button class="sec" type="button" data-sl="${sg}">${t('empezarI')}</button>`):`<div class="eco">${t('completo')}</div>`;
-    if(ultC)o+=`<button type="button" class="volver" style="margin:0 0 8px" data-in="reabre">${t('reabre',ultC.l)}</button>`;
+    if(ultC)o+=`<button type="button" class="volver" style="margin:0 0 8px" data-in="reabre">${t('reabre',ultC)}</button>`;
   }else if(inv.cam){
-    o+=tope(0,t('escaneaB'),t('escaneaBS',inv.l,num(sumaI())),`<button class="sec" type="button" data-in="nocam">${t('dejar')}</button>`);
+    o+=tope(0,t('escaneaB'),t('escaneaBS',inv.l,num(uI(masI()))),`<button class="sec" type="button" data-in="nocam">${t('dejar')}</button>`);
   }else if(inv.al){
-    o+=tope(1,inv.l,donde(inv.l))+`<div class="eco mal"><b>${t('faltan',inv.l)}</b>${faltaI().map(([p,n])=>`<div style="font-weight:400;margin-top:4px">${num(n)} × ${nomP(DB.prod(p))}</div>`).join('')}<p style="font-weight:400;margin:8px 0 10px">${t('faltanS')}</p><button type="button" class="bt" data-in="si">${t('guardaC')}</button> <button type="button" class="sec" data-in="no" style="margin-left:6px">${t('sigueC')}</button></div>`;
+    o+=tope(1,inv.l,donde(inv.l))+(()=>{const a=uI(guardado(inv.l)),n=sumaI(),B=bajaI();return`<div class="eco mal"><b>${t('yaHabia',inv.l,num(a),num(n))}</b><p style="font-weight:400;margin:8px 0 12px">${t('queSon')}</p>
+    <div class="opI"><button type="button" class="bt" data-in="mas">${n?t('masS',num(a+n)):t('quedaS',num(a))}</button><small>${t(n?'masSS':'quedaSS')}</small>
+    <button type="button" class="sec" data-in="si">${t('soloS',num(n))}</button><small>${t('soloSS')}</small>
+    <button type="button" class="sec" data-in="no">${t('sigueC')}</button></div>
+    <b>${t('bajaS')}</b>${B.map(([p,x,y])=>`<div style="font-weight:400;margin-top:4px">${nomP(DB.prod(p))}: ${num(x)} → ${num(y)}</div>`).join('')}</div>`})();
   }else{
     const v=new Map(DB.de(inv.l)),n=sumaI();
     o+=tope(1,inv.l,donde(inv.l),`<button class="sec" type="button" data-in="cam">${t('cambiar')}</button>`)
+    +(inv.s?`<div class="nota avI"><p>${t('sumaN',num(uI(inv.s)))}</p><button type="button" class="sec" data-in="cero">${t('deCero')}</button></div>`:guardado(inv.l).length?`<div class="nota avI"><p>${t('ceroN',num(uI(guardado(inv.l))))}</p><button type="button" class="sec" data-in="suma">${t('soloSumo')}</button></div>`:'')
     +`<div id="aqui"></div><div class="cajas">${inv.it.slice().reverse().map(([p,n])=>{const a=v.get(DB.alias(p));return`<div class="lin${p===inv.ult?' nueva':''}">${foto(DB.prod(p))}<span><b>${nomP(DB.prod(p))}</b>${a!==undefined&&a!==n?`<small>${t('habia',num(a))}</small>`:''}</span>${paso(n,'c',p)}</div>`}).join('')||`<p class="s" style="margin:14px 0">${t('sinCajas')}</p>`}</div>${inv.it.length?`<p class="s" style="margin:8px 0">${t('varias')}</p>`:''}
     <div class="conf"><button class="bt" type="button" data-in="fin">${inv.it.length?t('confirmaN',num(n)):t('confirmaV')}</button></div>`;
   }
   return o+`<div class="prog"><i><u style="width:${k/T.length*100}%"></u></i><small>${t('contados',k,T.length)}${DB.sinLista().length?` · ${t('udsDe',num([...DB.s.q.values()].reduce((a,m)=>{for(const n of m.values())a+=n;return a},0)),num(DB.sinLista().reduce((a,x)=>a+x[1],0)))}`:''}</small></div>${k&&!inv?`<button type="button" class="volver" style="margin:0" data-in="ronda">${t(Date.now()-segura<5000?'seguro':'nuevaR')}</button>`:''}`;
 }
-let filQ='',ultL='',ultC=null;function abreI(l){inv={l,it:[],ult:null,base:0};grabaI();eco=null;suena('sitio');if(tab==='escanear')V.escanear();mira(l)}
+let filQ='',ultL='',ultC=null;function abreI(l){inv={l,it:[],ult:null,base:0};if(hecho(l)&&guardado(l).length)sumaS();grabaI();eco=null;suena('sitio');if(tab==='escanear')V.escanear();mira(l)}
 function cierraI(sig,seguro){ // sig: sitio que se acaba de leer
-  if(!seguro&&faltaI().length){inv.al=true;inv.sig=sig||null;grabaI();return di(t('faltan',inv.l),1)}
-  const l=ultL=inv.l,n=sumaI();ultC={l,it:inv.it.map(x=>[...x])};colaI=[...colaI.filter(c=>c.l!==l),{l,it:inv.it,q:DB.per?.id||'',qn:DB.per?.n||''}];sig=sig||inv.sig;inv=null;grabaI();envia();
+  if(inv.s){ // lo que otra persona ha dejado aquí mientras tanto se queda
+    if(!colaI.some(c=>c.l===inv.l))for(const[p,n]of DB.de(inv.l))if(n&&!enSets(inv.s,p)&&!enSets(inv.it,p))inv.it.push([p,n]);
+  }else if(!seguro&&bajaI().length){inv.al=true;inv.sig=sig||null;grabaI();return di(t('mira1'),1)}
+  const l=ultL=inv.l,n=sumaI();ultC=l;colaI=[...colaI.filter(c=>c.l!==l),{l,it:inv.it,q:DB.per?.id||'',qn:DB.per?.n||''}];sig=sig||inv.sig;inv=null;grabaI();envia();
   if(sig)abreI(sig);else{E.st.loc=null;E.aplicar()}
   eco={s:t('okC',l,num(n))};suena('sitio');if(tab==='escanear')V.escanear();hacePins();
 }
@@ -408,13 +425,13 @@ async function codigo(c){
     if(m==='des'&&inv&&enInv()){if(inv.cam)inv.cam=false;else if(inv.al){inv.al=false;inv.sig=null}else if(inv.ult){const i=inv.it.findIndex(y=>y[0]===inv.ult);if(i>=0){if(inv.base)inv.it[i][1]=inv.base;else inv.it.splice(i,1)}inv.ult=null}grabaI();return di(t('deshecho'))}
   }
   if(m==='fin'&&enG())return botonG('sig');
-  if(m==='fin')return inv?cierraI(null,inv.al):di(t('primeroS'),1);
+  if(m==='fin')return inv?.al?di(t('decide'),1):inv?cierraI(null):di(t('primeroS'),1);
   if(m==='des')return ultimo();
   if(m){suena('ok');return empieza(m)}
   const r=resuelve(c);
   if(r.l){
     if(modoE==='inv'){if(!inv)return abreI(r.l);if(inv.al)return di(t('decide'),1);
-      if(inv.cam){const v=inv.l;inv.l=r.l;inv.cam=false;grabaI();mira(r.l);return di(t('cambiado',v,r.l))}
+      if(inv.cam){const v=inv.l;if(inv.s)deCero();inv.l=r.l;inv.cam=false;if(hecho(r.l)&&guardado(r.l).length)sumaS();grabaI();mira(r.l);return di(t('cambiado',v,r.l))}
       if(r.l===inv.l)return di(t('yaSitio',r.l));return cierraI(r.l)}
     return enG()?sitioG(r.l):abreLoc(r.l);
   }
@@ -487,7 +504,7 @@ $('cuerpo').onclick=e=>{
   const b=e.target.closest('button');if(!b)return;const d=b.dataset;
   if(d.a)A[d.a]();else if(d.l)abreLoc(d.l);else if(d.p)abreProd(d.p);else if('fl'in d){filLoc=d.fl;pinta();$('cuerpo').scrollTop=0}
   else if('fq'in d){filQ=d.fq;pinta()}
-  else if(d.f){filtro=d.f;pinta()}else if(d.in){if(d.in==='fin')cierraI(null);else if(d.in==='si')cierraI(null,true);else if(d.in==='cam'){inv.cam=true;eco=null;grabaI();pinta()}else if(d.in==='nocam'){inv.cam=false;grabaI();pinta()}else if(d.in==='reabre'){inv={l:ultC.l,it:ultC.it,ult:null,base:0};ultC=null;for(const[k]of[...inv.it])if(DB.alias(k)!==k)nombra(k.slice(1),DB.alias(k),DB.trae(k.slice(1)));eco=null;grabaI();mira(inv.l);pinta()}else if(d.in==='no'){inv.al=false;inv.sig=null;grabaI();pinta()}else if(d.in==='reint')envia();else if(Date.now()-segura<5000){segura=0;haz(()=>DB.ronda()).then(()=>pinta())}else{segura=Date.now();pinta()}}
+  else if(d.f){filtro=d.f;pinta()}else if(d.in){if(d.in==='fin')cierraI(null);else if(d.in==='si')cierraI(null,true);else if(d.in==='cam'){inv.cam=true;eco=null;grabaI();pinta()}else if(d.in==='nocam'){inv.cam=false;grabaI();pinta()}else if(d.in==='reabre'){const l=ultC;ultC=null;abreI(l)}else if(d.in==='suma'||d.in==='cero'){d.in==='suma'?sumaS():deCero();eco=null;grabaI();pinta()}else if(d.in==='mas'){inv.al=false;sumaS();cierraI(null)}else if(d.in==='no'){inv.al=false;inv.sig=null;eco=null;grabaI();pinta()}else if(d.in==='reint')envia();else if(Date.now()-segura<5000){segura=0;haz(()=>DB.ronda()).then(()=>pinta())}else{segura=Date.now();pinta()}}
   else if(d.ide)haz(()=>DB.identifica(sel.slice(1),d.ide,Math.max(1,Math.min(200,Math.floor(+$('bu').value)||1))),t('listo')).then(ok=>ok&&abreProd(d.ide));
   else if(d.m)empieza(d.m);else if(d.g)botonG(d.g);else if(d.gp)empieza(d.gp,d.gp==='mov'?{}:{it:[[sel,1]],ult:sel});
   else if(d.re){const x=DB.s.res.find(o=>o.id===d.re);if(x)empieza('ven',{s:2,it:[[x.p,x.n]],r:x.id,ref:x.ref})}

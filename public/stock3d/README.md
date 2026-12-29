@@ -13,6 +13,8 @@ that talks to the tool (`/api/stock3d`, `src/services/houseService.ts`); the res
 - An unknown box barcode is looked up in the set catalogue once and remembered (`barcodeService.ts`).
 - A code nobody knows is linked by typing the set number once. A brown carton has a code of its own: it is
   remembered with the number of sets inside (`ProductBarcode.units`). LEGO's square code counts nothing.
+- A place that was already counted opens with its saved boxes in the list, so scans are added to them;
+  "Count again from zero" drops them. A count that would lower what was saved asks first: add or replace.
 - In a count the same label read twice within a second counts once; the page offers "another box".
 - "Sale" takes a box off its place. When the shop order reached the stock first, the box is already off
   its place and the scan only marks it as picked (`PlacementMove.picked`), so no box is taken twice.

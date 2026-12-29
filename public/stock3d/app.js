@@ -84,8 +84,8 @@ escanear(){
   <div class="eco${eco?.mal?' mal':''}" role="status">${eco&&!(enInv()&&inv?.al&&eco.s===t('mira1'))?h(eco.s)+(eco.mas?` <button type="button" class="sec" data-mas="${h(eco.mas)}" style="margin-left:8px">${t('masUna')}</button>`:''):''}</div>
   ${elige?`<div class="nota"><b>${t('cualDe')}</b>${elige.map(i=>filaP(DB.prod(i),'data-el')).join('')}</div>`:''}
   ${porUnir()?`<div class="nota" id="ncod"><b>${t('nuevoC',h(porUnir()))}</b><p>${t('nuevoCS')}</p><div class="cual"><input type="search" id="bv" placeholder="${t('buscaP')}" aria-label="${t('buscaP')}" autocomplete="off"><label class="l">${t('cajaDe')}<input type="number" id="bu" min="1" max="200" value="1"></label></div><div class="sug" id="sv"></div></div>`:''}
-  <div class="acc">${navigator.mediaDevices?.getUserMedia?`<button class="sec" id="bcam" type="button">${t(cam?'camOff':'camara')}</button>`:''}<button class="sec" type="button" data-son="1" aria-pressed="${son}">${t(son?'sonSi':'sonNo')}</button></div><div id="vcam"></div>`;
-  if($('aqui')){$('aqui').append($('fcod'));const e=document.querySelector('#cuerpo .eco[role]');if(e)$('aqui').append(e);if($('ncod'))$('aqui').append($('ncod'))}
+  ${notaL()}<div class="acc">${navigator.mediaDevices?.getUserMedia?`<button class="sec" id="bcam" type="button">${t(cam?'camOff':'camara')}</button>`:''}<button class="sec" type="button" data-son="1" aria-pressed="${son}">${t(son?'sonSi':'sonNo')}</button></div><div id="vcam"></div>`;
+  if($('aqui')){$('aqui').append($('fcod'));const e=document.querySelector('#cuerpo .eco[role]');if(e)$('aqui').append(e);if($('ncod'))$('aqui').append($('ncod'));if($('nluego'))$('aqui').append($('nluego'))}
   if(espReF||g?.fin&&enG())$('fcod').hidden=true;
   $('fcod').onsubmit=e=>{e.preventDefault();clearTimeout(tcod);const v=$('cod').value;$('cod').value='';codigo(v)};
   $('cod').oninput=e=>{clearTimeout(tcod);tcod=setTimeout(()=>{const v=e.target.value.trim();if($('scod'))$('scod').innerHTML=/[a-zÀ-ÿ]{3}|^\d{3,7}$/i.test(v)&&!/^\d-|^CMD/i.test(v)?(encuentra(v).slice(0,8).map(p=>filaP(p,'data-el')).join('')||(enInv()||enG()?`<button type="button" class="fila" data-cn="${h(v)}"><span class="foto">+</span><span><b>${t('creaN',h(v))}</b><small>${t('creaS')}</small></span><em></em></button>`:'')):''},280)};trasG();
@@ -393,7 +393,18 @@ let au;function suena(k){if(!son)return;try{au=au||new AudioContext();au.resume(
 const di=(s,mal,sn)=>{suena(mal?'mal':sn||'sitio');eco={s,mal};if(tab==='escanear')V.escanear()};
 /* código nuevo: se escribe el número de set y Enter, una sola vez. Un cartón marrón tiene código propio y dice además cuántos trae.
    En el inventario la caja ya está contada: se puede seguir escaneando y ponerle nombre después */
-const porUnir=()=>desconocido||(enInv()&&inv&&!inv.al&&!inv.cam&&inv.ult&&DB.sinId(inv.ult)&&!DB.buscando(inv.ult.slice(1))?inv.ult.slice(1):'');
+const porUnir=()=>desconocido||(enInv()&&inv&&!inv.al&&!inv.cam&&inv.ult&&DB.sinId(inv.ult)&&!DB.buscando(inv.ult.slice(1))&&!DB.luego(inv.ult.slice(1))?inv.ult.slice(1):'');
+// el catálogo no contesta ahora: la caja queda contada con su código y el nombre llega solo
+const notaL=()=>{const k=enInv()&&inv&&!inv.al&&!inv.cam?inv.ult:enG()?g?.ult:'',x=k&&DB.sinId(k)?DB.luego(k.slice(1)):null;return x?`<div class="nota" id="nluego">${t(x.hoy?'luegoH':'luegoP',new Date(DB.mediaN()).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}))}</div>`:''};
+/* Lo que está abierto en este aparato se pone al día solo: los códigos que ya tienen producto pasan a él
+   y los que esperan respuesta se vuelven a preguntar */
+function repasa(){
+  if(!DB.vivo()||document.visibilityState!=='visible')return;
+  const C=[...new Set([inv,g].flatMap(x=>(x?.it||[]).map(y=>y[0])).filter(k=>/^e\d{8,14}$/.test(k)))];if(!C.length)return;
+  const ya=C.filter(k=>DB.alias(k)!==k);for(const k of ya)nombra(k.slice(1),DB.alias(k),DB.trae(k.slice(1)));if(ya.length)refresca();
+  for(const c of DB.porPreguntar(C.map(k=>k.slice(1))).slice(0,2))DB.reconoce(c).then(p=>{if(p)nombra(c,p,DB.trae(c));refresca()});
+}
+setInterval(repasa,5000);
 function cualVe(){const v=$('bv').value.trim();$('sv').innerHTML=v?encuentra(v).slice(0,12).map(p=>filaP(p,'data-vi')).join('')||(v.length>2?`<button type="button" class="fila" data-vn="${h(v)}"><span class="foto">+</span><span><b>${t('creaN',h(v))}</b><small>${t('creaS')}</small></span><em></em></button>`:''):''}
 function cualEntra(e){
   if(e.key!=='Enter')return;e.preventDefault();const v=$('bv').value.trim();if(!v)return;
@@ -573,7 +584,7 @@ for(const x of['pointerdown','keydown'])addEventListener(x,()=>{const n=Date.now
 // una figura por persona con la sesión abierta; si no hay nadie, pasea el reparto completo
 function equipo(){const n=Date.now();FIGURAS.equipo(Object.entries(DB.s.per).filter(([k,x])=>k===DB.per?.id&&DB.vivo()||x.at&&n-x.at<OCIO).map(([k,x])=>({id:k,n:x.n,l:x.l,yo:k===DB.per?.id})));E.toca()}
 setInterval(()=>FIGURAS.lista&&equipo(),30000);
-let perOk=0;const cambio=()=>{refresca();equipo();clearTimeout(perOk);perOk=setTimeout(vigila,vigila.hecho?0:700)};DB.alCambiar(cambio);
+let perOk=0;const cambio=()=>{repasa();refresca();equipo();clearTimeout(perOk);perOk=setTimeout(vigila,vigila.hecho?0:700)};DB.alCambiar(cambio);
 
 /* ---------- arranque ---------- */
 async function arranca(){

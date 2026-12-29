@@ -9,7 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { DomainError } from "@/lib/domainError";
 import { plainCode } from "@/lib/scanCode";
 import { boxCode, isBoxBarcode, setOfBarcode } from "@/services/barcodeService";
-import { ApiError, apiKey } from "@/services/pricing/setFacts/brickEconomyClient";
+import { ApiError, type ApiErrorCode, apiKey } from "@/services/pricing/setFacts/brickEconomyClient";
 import { prismaFactsStore } from "@/services/pricing/setFacts/catalogCache";
 import { lookupSet } from "@/services/pricing/setFacts/setFactsService";
 import {
@@ -147,7 +147,16 @@ export async function hasHousePlan() {
 const CONDITION_LABEL: Record<string, string> = { NEW_SEALED: "" };
 
 /** Everything that rarely changes: the plan and all products. */
+/** Changes when a set is added or gets another name, so open pages know when to read the catalog again. */
+async function namesKey(): Promise<string> {
+  const [row] = await prisma.$queryRaw<{ key: string | null }[]>`
+    SELECT md5(string_agg(v."id" || p."setNumber" || p."name", '|' ORDER BY v."id")) AS key
+    FROM "ProductVariant" v JOIN "Product" p ON p."id" = v."productId"`;
+  return row?.key ?? "";
+}
+
 export async function getHouseCatalog() {
+  const names = await namesKey(); // read first: a set added meanwhile is then read once more, never missed
   const [plan, variants, shop, sync] = await Promise.all([
     prisma.housePlan.findUnique({ where: { id: PLAN_ID } }),
     prisma.productVariant.findMany({
@@ -172,6 +181,7 @@ export async function getHouseCatalog() {
     });
   }
   return {
+    names,
     plan: plan?.plan ?? null,
     shopDate: sync?.lastSyncAt ?? null,
     products: variants.map((v) => {
@@ -238,7 +248,7 @@ async function cartons(db: Tx | typeof prisma): Promise<Record<string, number>> 
 
 /** Everything that changes while people work. */
 export async function getHouseState() {
-  const [placements, unknown, locations, balances, moves, plan, codes, people, reservations, toPick, shops, units] = await Promise.all([
+  const [placements, unknown, locations, balances, moves, plan, codes, people, reservations, toPick, shops, units, names] = await Promise.all([
     prisma.stockPlacement.findMany({ select: { productVariantId: true, quantity: true, location: { select: { name: true } } } }),
     prisma.unknownBoxCount.findMany({ include: { location: { select: { name: true } } } }),
     prisma.stockLocation.findMany({ select: { name: true, notes: true, maxUnits: true, verified: true, countedAt: true, countedBy: true } }),
@@ -251,8 +261,10 @@ export async function getHouseState() {
     prisma.placementMove.findMany({ where: stillToPick() }),
     shopState(),
     cartons(prisma),
+    namesKey(),
   ]);
   return {
+    names,
     stock: [
       ...placements.map((p) => [p.location.name, p.productVariantId, p.quantity] as const),
       ...unknown.map((u) => [u.location.name, `e${u.barcode}`, u.quantity] as const),
@@ -661,8 +673,8 @@ export async function identifyBarcode(params: Actor & { barcode: string; item: s
 export type Recognised =
   | { status: "FOUND"; item: string; name: string }
   | { status: "UNKNOWN" }
-  /** The catalogue cannot answer now (daily limit, no connection). */
-  | { status: "LATER" };
+  /** The catalogue cannot answer now. `today`: all lookups of today are used up. */
+  | { status: "LATER"; today: boolean };
 
 /** What an unknown barcode is, according to the catalogue. A set found there is linked, and added to the tool when it is new. */
 export async function recogniseBarcode(params: Actor & { barcode: string }): Promise<Recognised> {
@@ -678,7 +690,8 @@ export async function recogniseBarcode(params: Actor & { barcode: string }): Pro
   } catch (err) {
     if (!(err instanceof ApiError)) throw err;
     console.error("[barcodes]", err.message);
-    return { status: "LATER" };
+    askLater(err.code);
+    return { status: "LATER", today: err.code === "QUOTA_EXCEEDED" };
   }
   if (!set) return { status: "UNKNOWN" };
   const item = await createItem({ ...params, ...set });
@@ -689,6 +702,13 @@ export async function recogniseBarcode(params: Actor & { barcode: string }): Pro
 
 let askAgainAt = 0;
 
+/** The minute job rests after a refusal. The daily limit starts again at midnight UTC, and then it asks at once. */
+function askLater(code?: ApiErrorCode) {
+  const now = Date.now();
+  if (code === "QUOTA_EXCEEDED") askAgainAt = Math.min(now + 15 * 60_000, new Date(now).setUTCHours(24, 0, 10, 0));
+  else askAgainAt = now + (code === "RATE_LIMITED" ? 50_000 : 5 * 60_000);
+}
+
 /** Boxes counted while their barcode could not be looked up. Called every minute by the server. */
 export async function recogniseCounted(): Promise<void> {
   if (!apiKey() || Date.now() < askAgainAt) return;
@@ -696,10 +716,7 @@ export async function recogniseCounted(): Promise<void> {
   const asked = new Set((await prisma.catalogCache.findMany({ where: { key: { in: open.map((c) => `search:ean:${c}`) } }, select: { key: true } })).map((c) => c.key));
   for (const barcode of open.filter((c) => !asked.has(`search:ean:${c}`)).slice(0, 20)) {
     const r = await recogniseBarcode({ actorId: "SYSTEM", actorName: "Barcode lookup", barcode });
-    if (r.status === "LATER") {
-      askAgainAt = Date.now() + 15 * 60_000;
-      return;
-    }
+    if (r.status === "LATER") return;
   }
 }
 
@@ -738,10 +755,12 @@ const onlyNumber = (name: string, setNumber: string) =>
   name.toUpperCase().replace(/^(LEGO|SET)\b/, "").replace(/[\s#:]/g, "") === setNumber.toUpperCase();
 
 /** The name in the catalogue, or null when it has none or cannot answer now. */
-async function catalogueName(setNumber: string): Promise<{ name: string | null; later: boolean }> {
+async function catalogueName(setNumber: string): Promise<{ name: string | null; later?: ApiErrorCode }> {
   const facts = await lookupSet(setNumber, { store: prismaFactsStore });
   const name = facts.name?.trim().slice(0, 120) || null;
-  return { name, later: !name && !!facts.resolutionError && facts.resolutionError !== "Not found on BrickEconomy" };
+  const why = facts.resolutionError ?? "";
+  if (name || !why || why === "Not found on BrickEconomy") return { name };
+  return { name, later: /daily quota/.test(why) ? "QUOTA_EXCEEDED" : /per-minute/.test(why) ? "RATE_LIMITED" : "HTTP" };
 }
 
 /** Sets that were added with their number as the name get their real name. Each set is asked once. Called every minute by the server. */
@@ -754,10 +773,7 @@ export async function nameSets(): Promise<void> {
     ORDER BY p."createdAt" DESC LIMIT 5`;
   for (const { id, setNumber } of sets) {
     const { name, later } = await catalogueName(setNumber);
-    if (later) {
-      askAgainAt = Date.now() + 15 * 60_000;
-      return;
-    }
+    if (later) return askLater(later);
     if (!name || name === setNumber) continue;
     await prisma.$transaction(async (tx) => {
       const { count } = await tx.product.updateMany({ where: { id, name: setNumber }, data: { name } });

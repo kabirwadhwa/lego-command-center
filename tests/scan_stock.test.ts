@@ -315,9 +315,13 @@ describe("scans change stock everywhere", () => {
   test("boxes counted while the catalogue was at its limit are recognised later", async () => {
     catalogue.limit = true;
     await countPlace({ ...actor, location: PLACE, items: [[`e${EAN}`, 2]], whole: true });
-    expect(await recogniseBarcode({ ...actor, barcode: EAN })).toEqual({ status: "LATER" });
+    expect(await recogniseBarcode({ ...actor, barcode: EAN })).toEqual({ status: "LATER", today: true });
     catalogue.limit = false;
     await recogniseCounted();
+    expect((await getHouseState()).stock.filter(([l]) => l === PLACE)).toEqual([[PLACE, `e${EAN}`, 2]]); // the job rests for a while
+    const clock = jest.spyOn(Date, "now").mockReturnValue(new Date().setUTCHours(24, 0, 11, 0)); // the lookups of the next day
+    await recogniseCounted();
+    clock.mockRestore();
     expect((await getHouseState()).stock.filter(([l]) => l === PLACE)).toEqual([[PLACE, item, 2]]);
   });
 

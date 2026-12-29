@@ -80,18 +80,7 @@ export async function setOfBarcode(code: string): Promise<{ setNumber: string; n
 
 /** Quiet hours (UTC): the day's leftover questions expire at midnight UTC. */
 const LEARN_FROM_HOUR = 21;
-/** Left for people who scan: each new box costs one or two questions. */
-const KEEP_QUESTIONS = 40;
-const SCANNING_MS = 3 * 3600_000;
-
-/** Someone counted or scanned a new box lately, so the day's questions are theirs. */
-async function peopleAreScanning(now: Date): Promise<boolean> {
-  const since = new Date(now.getTime() - SCANNING_MS);
-  return (
-    !!(await prisma.placementMove.findFirst({ where: { createdAt: { gte: since }, type: { in: ["COUNT", "ARRIVED"] } }, select: { id: true } })) ||
-    !!(await prisma.catalogCache.findFirst({ where: { key: { startsWith: "search:ean:" }, fetchedAt: { gte: since } }, select: { key: true } }))
-  );
-}
+const KEEP_QUESTIONS = 10;
 
 /** Codes the catalogue already told us about, for sets that have no barcode yet. Costs nothing. */
 export async function learnFromCache(): Promise<number> {
@@ -128,7 +117,6 @@ export async function barcodeTick(now = new Date()): Promise<void> {
     await learnFromCache();
   }
   if (!apiKey() || now.getUTCHours() < LEARN_FROM_HOUR || now.getTime() < stopUntil) return;
-  if (await peopleAreScanning(now)) return;
   try {
     const setNumber = await nextToLearn();
     if (!setNumber || (await fetchUsage()).remaining <= KEEP_QUESTIONS) {

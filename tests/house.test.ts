@@ -3,8 +3,9 @@ import { InventoryService } from "@/services/inventoryService";
 import { InventoryTransactionType } from "@prisma/client";
 import {
   cancelReservation, countPlace, createItem, doWork, getHouseCatalog, getHouseState, identifyBarcode, importHousePlan, parseHousePlan, reserveBoxes,
-  setPerson, setPresence, startCount, undoMove, updatePlace, type WorkLine, type WorkType,
+  nameSets, setPerson, setPresence, startCount, undoMove, updatePlace, type WorkLine, type WorkType,
 } from "@/services/houseService";
+import { clearSetFactsCache } from "@/services/pricing/setFacts/setFactsService";
 
 const actor = { actorId: "SYSTEM", actorName: "House Test" };
 const SET = "88871";
@@ -268,6 +269,60 @@ describe("3D house", () => {
     await adjust(4);
     await Promise.all([count(A, [[item, 2]]), count(B, [[item, 1]]), count(A, [[item, 2]]), count(B, [[item, 1]])]);
     expect(await placed()).toEqual({ [`${A} set`]: 2, [`${B} set`]: 1 });
+  });
+
+  test("a set typed as only its number gets the name from the catalogue", async () => {
+    const realFetch = global.fetch;
+    const key = process.env.BRICKECONOMY_API_KEY;
+    process.env.BRICKECONOMY_API_KEY = "test";
+    const productName = async () => (await prisma.product.findUniqueOrThrow({ where: { setNumber: SET } })).name;
+    const fresh = async () => {
+      clearSetFactsCache();
+      await clean();
+      await prisma.catalogCache.deleteMany({ where: { key: SET } });
+    };
+    let calls = 0;
+    let limit = false;
+    global.fetch = (async (url: string) => {
+      if (!String(url).includes("brickeconomy.com")) throw new Error(`unexpected ${url}`);
+      if (!String(url).includes(`/set/${SET}`)) return new Response(JSON.stringify({ error: "UnknownObject" }), { status: 404 });
+      calls++;
+      return limit
+        ? new Response(JSON.stringify({ error: "QuotaExceededError" }), { status: 429 })
+        : new Response(JSON.stringify({ data: { set_number: `${SET}-1`, name: "Catalogue name" } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    try {
+      for (const typed of [SET, `LEGO ${SET}`]) {
+        await fresh();
+        await createItem({ ...actor, name: typed, setNumber: SET });
+        expect(await productName()).toBe("Catalogue name");
+      }
+      await fresh();
+      calls = 0;
+      await createItem({ ...actor, name: `${SET} My own name`, setNumber: SET });
+      expect([await productName(), calls]).toEqual([`${SET} My own name`, 0]);
+
+      // The daily limit is reached: the set is added with its number, and named later.
+      await fresh();
+      await importHousePlan({ ...actor, plan });
+      limit = true;
+      item = await createItem({ ...actor, name: SET, setNumber: SET });
+      expect(await productName()).toBe(SET);
+      await adjust(1);
+      await count(A, [[item, 1]]);
+      const before = await placed();
+      expect(before).toEqual({ [`${A} set`]: 1 });
+      limit = false;
+      await nameSets();
+      expect(await productName()).toBe("Catalogue name");
+      expect(await placed()).toEqual(before);
+    } finally {
+      global.fetch = realFetch;
+      if (key === undefined) delete process.env.BRICKECONOMY_API_KEY;
+      else process.env.BRICKECONOMY_API_KEY = key;
+      await prisma.catalogCache.deleteMany({ where: { key: SET } });
+      await prisma.auditLog.deleteMany({ where: { action: "NAME_PRODUCT", details: { contains: SET } } });
+    }
   });
 
   test("place settings", async () => {

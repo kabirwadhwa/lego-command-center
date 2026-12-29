@@ -10,6 +10,8 @@ import { DomainError } from "@/lib/domainError";
 import { plainCode } from "@/lib/scanCode";
 import { boxCode, isBoxBarcode, setOfBarcode } from "@/services/barcodeService";
 import { ApiError, apiKey } from "@/services/pricing/setFacts/brickEconomyClient";
+import { prismaFactsStore } from "@/services/pricing/setFacts/catalogCache";
+import { lookupSet } from "@/services/pricing/setFacts/setFactsService";
 import {
   StockProblem,
   canonicalAccount,
@@ -731,12 +733,50 @@ export async function startCount() {
   await prisma.housePlan.update({ where: { id: PLAN_ID }, data: { countStartedAt: new Date() } });
 }
 
+/** True when all we have is the set number, perhaps with "LEGO" or "Set" in front. */
+const onlyNumber = (name: string, setNumber: string) =>
+  name.toUpperCase().replace(/^(LEGO|SET)\b/, "").replace(/[\s#:]/g, "") === setNumber.toUpperCase();
+
+/** The name in the catalogue, or null when it has none or cannot answer now. */
+async function catalogueName(setNumber: string): Promise<{ name: string | null; later: boolean }> {
+  const facts = await lookupSet(setNumber, { store: prismaFactsStore });
+  const name = facts.name?.trim().slice(0, 120) || null;
+  return { name, later: !name && !!facts.resolutionError && facts.resolutionError !== "Not found on BrickEconomy" };
+}
+
+/** Sets that were added with their number as the name get their real name. Each set is asked once. Called every minute by the server. */
+export async function nameSets(): Promise<void> {
+  if (!apiKey() || Date.now() < askAgainAt) return;
+  const sets = await prisma.$queryRaw<{ id: string; setNumber: string }[]>`
+    SELECT p."id", p."setNumber" FROM "Product" p LEFT JOIN "CatalogCache" c ON c."key" = p."setNumber"
+    WHERE p."name" = p."setNumber" AND p."setNumber" ~ '^[0-9]{4,7}$'
+      AND (c."key" IS NULL OR COALESCE(c."payload"->>'name', '') NOT IN ('', p."setNumber"))
+    ORDER BY p."createdAt" DESC LIMIT 5`;
+  for (const { id, setNumber } of sets) {
+    const { name, later } = await catalogueName(setNumber);
+    if (later) {
+      askAgainAt = Date.now() + 15 * 60_000;
+      return;
+    }
+    if (!name || name === setNumber) continue;
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.product.updateMany({ where: { id, name: setNumber }, data: { name } });
+      if (!count) return;
+      await tx.auditLog.create({
+        data: { actorType: ActorType.SYSTEM, actorId: "SYSTEM", actorName: "Set names", action: "NAME_PRODUCT", details: `Set ${setNumber} is now called ${name}.` },
+      });
+    });
+  }
+}
+
 /** A set the tool does not know yet. It has no stock until it is received or in the Google Sheet. */
 export async function createItem(params: Actor & { name: string; setNumber: string }) {
   const setNumber = plainCode(String(params.setNumber ?? ""));
-  const name = String(params.name ?? "").trim().slice(0, 120);
+  let name = String(params.name ?? "").trim().slice(0, 120);
   if (!/^[0-9A-Z-]{1,20}$/.test(setNumber)) throw new DomainError("SET_NUMBER", "Enter the set number.");
   if (!name) throw new DomainError("VALIDATION_ERROR", "Enter a name.");
+  if (onlyNumber(name, setNumber) && !(await prisma.product.findFirst({ where: { setNumber: { equals: setNumber, mode: "insensitive" } } })))
+    name = (await catalogueName(setNumber)).name ?? name;
   return prisma.$transaction(async (tx) => {
     const known = await tx.product.findFirst({ where: { setNumber: { equals: setNumber, mode: "insensitive" } }, include: { variants: { where: { status: "ACTIVE" } } } });
     if (known?.variants.length) return preferred(known.variants.map((v) => ({ ...v, onHand: 0 }))).id;

@@ -47,8 +47,9 @@ export async function register() {
         void pushStock(); // scans that a shop did not take yet
         const { barcodeTick } = await import("./services/barcodeService");
         await barcodeTick();
-        const { recogniseCounted } = await import("./services/houseService");
+        const { recogniseCounted, nameSets } = await import("./services/houseService");
         await recogniseCounted();
+        await nameSets();
       } catch (err) {
         console.error("[live-scheduler]", err);
       } finally {

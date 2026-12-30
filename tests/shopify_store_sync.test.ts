@@ -46,6 +46,7 @@ describe("runShopifyStoreSync (mocked Shopify API)", () => {
   let tokenCalls = 0;
 
   beforeAll(async () => {
+    await prisma.integrationSync.deleteMany({ where: { id: "stock-pause" } });
     process.env.SHOPIFY_STORE_DOMAIN = "test-shop.myshopify.com";
     process.env.SHOPIFY_CLIENT_ID = "cid";
     process.env.SHOPIFY_CLIENT_SECRET = "csecret";

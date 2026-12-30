@@ -5,7 +5,7 @@ const API='/api/stock3d',CADA=5000;
 const TIPOS={STORE:'colocado',ARRIVED:'entrada',TAKE_OUT:'salida',SALE:'venta',MOVE:'traslado',SWAP:'enroque',COUNT:'recuento',LEFT:'ido',RESERVE:'reserva',CANCEL:'anulada'};
 const OPS=Object.fromEntries(Object.entries(TIPOS).map(([k,v])=>[v,k]));
 let modo='cargando',oy=()=>{},cola=Promise.resolve(),cat=new Map(),fecha='',etag='',turno=0,pide=null,per=null,puede=null,tn={at:0,q:{},s:{}},sku={},nombres='';
-const nuevo=()=>({q:new Map(),mov:[],lug:{},ean:{},uds:{},aj:{},enStock:{},res:[],per:{},ido:[],tnd:{on:[],open:[]}});
+const nuevo=()=>({q:new Map(),mov:[],lug:{},ean:{},uds:{},aj:{},enStock:{},res:[],per:{},ido:[],mano:false,tnd:{on:[],open:[]}});
 let real=nuevo(),S=real;
 const pon=(l,p,n)=>{let m=S.q.get(l);if(!m)S.q.set(l,m=new Map());if(n>0)m.set(p,n);else m.delete(p)};
 const ent=v=>Math.max(0,Math.min(99999,Math.floor(Number(v)||0)));
@@ -45,7 +45,7 @@ async function refresca(){
   modo='listo';if(!r){if(antes!==modo)oy();return}
   etag=r.etag;const j=r.j;puede=j.canEdit;
   const vista=S;S=real;real.q=new Map();for(const[l,p,k]of j.stock)if(E.locs[l])pon(l,p,ent(k));S=vista;
-  Object.assign(real,{lug:j.places,ean:j.codes,uds:j.units,enStock:j.onHand,res:j.reservations,per:j.people,ido:j.toPick,tnd:j.shops,aj:{inventario:{desde:j.countStartedAt}},mov:j.moves.map(m=>({...m,q:String(m.q),tp:TIPOS[m.tp]||m.tp}))});
+  Object.assign(real,{lug:j.places,ean:j.codes,uds:j.units,enStock:j.onHand,res:j.reservations,per:j.people,ido:j.toPick,mano:j.byHand,tnd:j.shops,aj:{inventario:{desde:j.countStartedAt}},mov:j.moves.map(m=>({...m,q:String(m.q),tp:TIPOS[m.tp]||m.tp}))});
   // un set nuevo o con otro nombre: se vuelve a leer el catálogo
   if(j.names!==nombres)await carga().catch(()=>{});
   oy();
@@ -81,8 +81,8 @@ function trabaja(tp,its,k=id(),x={}){
   if(S!==real)for(const[p,a,,n]of its)if(a&&cuanto(a,p)<n)return Promise.reject({code:'nohay',l:a});
   return manda('work',{id:k,type:OPS[tp],lines:its.map(([item,from,to,quantity])=>({item,from:from||null,to:to||null,quantity})),reference:x.ref,reservation:x.r,channel:x.via,inSheet:x.hoja},()=>{
     for(const[p,a,b,n]of its){
-      // lo que llega suma stock y una venta directa lo resta; un pedido de una tienda lo resta él solo
-      const st=sinId(p)?0:tp==='entrada'&&!x.hoja?n:tp==='venta'&&x.via==='DIRECT'?-Math.min(n,enStock(p)):0;if(st)S.enStock={...S.enStock,[p]:enStock(p)+st};
+      // lo que llega suma stock y una venta directa lo resta; un pedido de una tienda lo resta él solo, salvo en pausa (S.mano)
+      const st=sinId(p)?0:tp==='entrada'&&!x.hoja?n:tp==='venta'&&(x.via==='DIRECT'||S.mano)?-Math.min(n,enStock(p)):0;if(st)S.enStock={...S.enStock,[p]:enStock(p)+st};
       let ya=0;if(tp==='venta'&&a&&x.via!=='DIRECT')S.ido=S.ido.map(o=>{const c=o[0]===a&&o[1]===p?Math.min(o[2],n-ya):0;ya+=c;return[o[0],o[1],o[2]-c]}).filter(o=>o[2]);
       if(a)pon(a,p,cuanto(a,p)-n+ya);if(b)pon(b,p,cuanto(b,p)+n);apunta({tp:x.hoja?'colocado':tp,p,a:a||'',b:b||'',n,g:k,ref:x.ref||'',via:x.via||'',st});
       const l=b||a;if(per&&l&&S.per[per.id])S.per={...S.per,[per.id]:{...S.per[per.id],at:Date.now(),l}};

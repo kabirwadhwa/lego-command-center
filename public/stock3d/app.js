@@ -297,7 +297,7 @@ function lineasG(){return g.it.slice().reverse().map(([p,n])=>`<div class="lin">
 const VIAS=[['DIRECT','vDir'],['SHOPIFY','vSho'],['BOL','vBol'],['CATAWIKI','vCat']];
 const vias=v=>`<p class="s" style="margin:14px 0 0"><b>${t('dondeV')}</b></p><div class="chips">${VIAS.map(([k,x])=>`<button type="button" data-via="${k}" aria-pressed="${v===k}">${t(x)}</button>`).join('')}</div>${v?`<p class="s">${txVia(v)}</p>`:''}`;
 const aTiendas=menos=>['SHOPIFY','BOL'].filter(k=>k!==menos&&DB.s.tnd.on.includes(k)).map(k=>k==='BOL'?'bol':'Shopify');
-const txVia=v=>{const T=aTiendas(v).join(' / ');return v==='DIRECT'?t('vDirS')+(T?' '+t('yTiendas',T):''):t('vOnS',v==='BOL'?'bol':v==='SHOPIFY'?'Shopify':'Catawiki')+(T?' '+t('yTiendas',T):'')};
+const txVia=v=>{const T=aTiendas(v).join(' / ');return v==='DIRECT'?t('vDirS')+(T?' '+t('yTiendas',T):''):t(DB.s.mano?'vManS':'vOnS',v==='BOL'?'bol':v==='SHOPIFY'?'Shopify':'Catawiki')+(T?' '+t('yTiendas',T):'')};
 const deHoja=()=>`<p class="s" style="margin:14px 0 0"><b>${t('yaHoja')}</b></p><div class="chips">${[[0,'hNo'],[1,'hSi']].map(([k,x])=>`<button type="button" data-ho="${k}" aria-pressed="${!!g.ho===!!k}">${t(x)}</button>`).join('')}</div><p class="s">${g.ho?t('hSiS'):t('hNoS')+(aTiendas().length?' '+t('yTiendas',aTiendas().join(' / ')):'')}</p>`;
 function porTiendas(){const O=DB.s.tnd.open;if(!O.length)return'';const T=[...new Set(O.map(x=>x.s))];
   return`<div class="eco mal">${T.map(s=>{const o=O.filter(x=>x.s===s);return`<div><b>${t('sinTienda',num(o.length),s)}</b><small style="display:block;font-weight:400;margin-top:4px">${h(o[0].note)}</small></div>`}).join('')}</div>`}

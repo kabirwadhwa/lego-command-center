@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import StockTabs from "@/components/StockTabs";
+import StockPaused from "@/components/StockPaused";
 import { CatawikiCheckbox } from "@/components/CatawikiSelection";
 import { after } from "next/server";
 import { maybeAutoSync } from "@/services/sheetSync/autoSync";
@@ -283,6 +284,8 @@ export default async function InventoryPage({
       </div>
 
       <StockTabs pendingCount={incoming.filter((i) => i.receivedQuantity < i.quantity).length} catawikiCount={catawikiCount} />
+
+      <StockPaused />
 
       {/* Stock overview by location */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs font-semibold">

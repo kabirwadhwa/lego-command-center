@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { checkStockDiscrepancies } from "@/services/marketplace/shopifyStock";
+import { checkStockDiscrepancies, stockPausedSince } from "@/services/marketplace/shopifyStock";
 import { runSheetSync, recordSyncFailure, sheetHash } from "./applySync";
 import { fetchSheetTabs } from "./sources";
 
@@ -10,7 +10,7 @@ export async function maybeAutoSync(): Promise<void> {
   if (running) return;
   try {
     const cfg = await prisma.sheetSync.findUnique({ where: { id: "default" } });
-    if (!cfg || cfg.autoSyncMinutes <= 0) return;
+    if (!cfg || cfg.autoSyncMinutes <= 0 || (await stockPausedSince())) return;
     if (cfg.lastSyncAt && Date.now() - cfg.lastSyncAt.getTime() < cfg.autoSyncMinutes * 60_000) return;
     running = true;
     const tabs = await fetchSheetTabs();

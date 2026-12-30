@@ -6,6 +6,7 @@ import { checkRole } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { Grid } from "@/services/sheetSync/parse";
 import { importSheetSales, runSheetSync, recordSyncFailure } from "@/services/sheetSync/applySync";
+import { SHEET_PAUSED, stockPausedSince } from "@/services/marketplace/shopifyStock";
 import { extractSpreadsheetId, fetchSheetTabs } from "@/services/sheetSync/sources";
 
 function refresh() {
@@ -40,6 +41,7 @@ export async function saveSheetSyncConfigAction(params: {
 
 export async function runSheetSyncAction() {
   const user = await checkRole([UserRole.ADMIN, UserRole.FAMILY_SELLER]);
+  if (await stockPausedSince()) return { success: false as const, error: SHEET_PAUSED };
   try {
     const tabs = await fetchSheetTabs();
     const cfg = await prisma.sheetSync.findUnique({ where: { id: "default" } });
@@ -56,6 +58,7 @@ export async function runSheetSyncAction() {
 /** Import from an uploaded .xlsx export of the sheet (parsed in the browser, only the 3 tabs are sent). */
 export async function importWorkbookRowsAction(params: { fileName: string; lots: Grid; sales: Grid | null; enrichment: Grid | null }) {
   const user = await checkRole([UserRole.ADMIN]);
+  if (await stockPausedSince()) return { success: false as const, error: SHEET_PAUSED };
   try {
     if (!Array.isArray(params.lots) || params.lots.length < 2) throw new Error("The file has no LOTS tab.");
     const cfg = await prisma.sheetSync.findUnique({ where: { id: "default" } });

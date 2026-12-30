@@ -15,6 +15,7 @@ import { settlePlacements } from "@/services/locationService";
 import { rebuildCatawikiSales } from "@/services/catawiki/catawikiSales";
 import { updateChannelStock } from "@/services/marketplace/channelStock";
 import {
+  SHEET_PAUSED,
   StockProblem,
   canonicalAccount,
   carryScanned,
@@ -22,6 +23,7 @@ import {
   lockStockSources,
   markLiveChange,
   scaleCost,
+  stockPausedSince,
 } from "@/services/marketplace/shopifyStock";
 import { linkSalesToSheet } from "@/services/marketplace/shopifyStoreSync";
 
@@ -203,6 +205,7 @@ export async function runSheetSync(input: {
   const summary = await prisma.$transaction(
     async (tx) => {
       await lockStockSources(tx);
+      if (await stockPausedSince(tx)) throw new Error(SHEET_PAUSED);
       const company = await canonicalAccount(tx, "COMPANY", "Vervliet Enterprises");
       const personal = await canonicalAccount(tx, "PERSONAL", "Private");
       const accountFor = (l: { ownership: string }) => (l.ownership === "PRIVATE" ? personal.id : company.id);

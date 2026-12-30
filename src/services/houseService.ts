@@ -13,6 +13,7 @@ import { ApiError, type ApiErrorCode, apiKey, fetchUsage } from "@/services/pric
 import { prismaFactsStore } from "@/services/pricing/setFacts/catalogCache";
 import { lookupSet } from "@/services/pricing/setFacts/setFactsService";
 import {
+  LIVE_CHANGE,
   StockProblem,
   canonicalAccount,
   checkStockDiscrepancies,
@@ -20,6 +21,7 @@ import {
   lockedQuantity,
   markLiveChange,
   moveCompanyStock,
+  stockPausedSince,
 } from "@/services/marketplace/shopifyStock";
 import { pushStockSoon, queuePush, reversePushes, shopState } from "@/services/marketplace/stockPush";
 import {
@@ -248,7 +250,7 @@ async function cartons(db: Tx | typeof prisma): Promise<Record<string, number>> 
 
 /** Everything that changes while people work. */
 export async function getHouseState() {
-  const [placements, unknown, locations, balances, moves, plan, codes, people, reservations, toPick, shops, units, names] = await Promise.all([
+  const [placements, unknown, locations, balances, moves, plan, codes, people, reservations, toPick, shops, units, names, paused] = await Promise.all([
     prisma.stockPlacement.findMany({ select: { productVariantId: true, quantity: true, location: { select: { name: true } } } }),
     prisma.unknownBoxCount.findMany({ include: { location: { select: { name: true } } } }),
     prisma.stockLocation.findMany({ select: { name: true, notes: true, maxUnits: true, verified: true, countedAt: true, countedBy: true } }),
@@ -262,9 +264,12 @@ export async function getHouseState() {
     shopState(),
     cartons(prisma),
     namesKey(),
+    stockPausedSince(),
   ]);
   return {
     names,
+    /** Nothing changes stock by itself: a scan of a shop's sale takes it off. */
+    byHand: !!paused,
     stock: [
       ...placements.map((p) => [p.location.name, p.productVariantId, p.quantity] as const),
       ...unknown.map((u) => [u.location.name, `e${u.barcode}`, u.quantity] as const),
@@ -397,23 +402,29 @@ const CHANNELS: SaleChannel[] = ["DIRECT", "SHOPIFY", "BOL", "CATAWIKI", "ONLINE
 
 /**
  * Our company stock follows a scan. Arrived boxes come in; directly sold ones go out. An order from
- * Shopify, bol or Catawiki lowers our stock by itself when the tool reads it, so its scan does not.
+ * Shopify, bol or Catawiki lowers our stock by itself when the tool reads it, so its scan does not,
+ * except while automatic changes are paused: then the scan takes it off, unless the order already did.
  * Returns what moved; the caller holds lockStockSources.
  */
 async function stockOfScan(
   tx: Tx,
   actor: Actor,
-  m: { type: string; item: string; quantity: number; channel?: string | null; groupId: string; problems: StockProblem[] }
+  m: { type: string; item: string; quantity: number; channel?: string | null; groupId: string; alreadyLeft?: number; problems: StockProblem[] }
 ): Promise<number> {
   const arrived = m.type === "ARRIVED";
   if (unknownBarcode(m.item) || !(arrived || (m.type === "SALE" && m.channel))) return 0;
   let change = 0;
-  if (arrived || m.channel === "DIRECT") {
+  let units = arrived || m.channel === "DIRECT" ? m.quantity : 0;
+  if (!units && m.channel !== "ONLINE") {
+    const since = await stockPausedSince(tx);
+    if (since) units = Math.max(0, m.quantity - Math.max(m.alreadyLeft ?? 0, await takenBeforePause(tx, m.item, m.channel!, since)));
+  }
+  if (units) {
     const company = await canonicalAccount(tx, "COMPANY", "Vervliet Enterprises");
     const before = await lockedQuantity(tx, m.item, company.id);
-    change = arrived ? m.quantity : -Math.min(m.quantity, Math.max(0, before));
-    if (!arrived && -change < m.quantity) {
-      m.problems.push({ productVariantId: m.item, text: `${m.quantity} sold in the house, but the tool only had ${before}. Please count this set.` });
+    change = arrived ? units : -Math.min(units, Math.max(0, before));
+    if (!arrived && -change < units) {
+      m.problems.push({ productVariantId: m.item, text: `${units} sold in the house, but the tool only had ${before}. Please count this set.` });
     }
     if (change !== 0) {
       await moveCompanyStock(tx, {
@@ -422,13 +433,42 @@ async function stockOfScan(
         change,
         userId: actor.actorId,
         actorName: actor.actorName,
-        reason: arrived ? "Scanned as arrived" : "Scanned as sold directly",
+        reason: arrived ? "Scanned as arrived" : `Scanned as sold ${m.channel === "DIRECT" ? "directly" : `on ${CHANNEL_NAME[m.channel!]}`}`,
         arrived,
       });
     }
   }
   await queuePush(tx, { productVariantId: m.item, units: arrived ? m.quantity : -m.quantity, groupId: m.groupId, soldOn: m.channel ?? null });
   return change;
+}
+
+const CHANNEL_NAME: Record<string, string> = { SHOPIFY: "Shopify", BOL: "bol", CATAWIKI: "Catawiki" };
+/** An order is fetched within this time. Older ones left without a scan and say nothing about a new sale. */
+const FETCH_MS = 7 * 86_400_000;
+
+/** Units that orders from just before the pause already took off by themselves and that nobody scanned out yet. */
+async function takenBeforePause(tx: Tx, item: string, channel: string, since: Date): Promise<number> {
+  if (Date.now() - since.getTime() > FETCH_MS) return 0;
+  const from = new Date(since.getTime() - FETCH_MS);
+  let taken = 0;
+  if (channel === "SHOPIFY") {
+    const sum = await tx.inventoryTransaction.aggregate({
+      where: { productVariantId: item, channel: "SHOPIFY", quantity: { lt: 0 }, notes: { startsWith: LIVE_CHANGE }, createdAt: { gte: from } },
+      _sum: { quantity: true },
+    });
+    taken = -(sum._sum.quantity ?? 0);
+  } else {
+    const rows =
+      channel === "BOL"
+        ? await tx.sale.findMany({ where: { marketplaceId: "BOL", saleDate: { gte: from }, NOT: { stock: { equals: Prisma.DbNull } } }, select: { stock: true } })
+        : await tx.catawikiObject.findMany({ where: { auctionEnd: { gte: from }, NOT: { stock: { equals: Prisma.DbNull } } }, select: { stock: true } });
+    for (const r of rows) taken += (r.stock as { took?: Record<string, number> } | null)?.took?.[item] ?? 0;
+  }
+  const scans = await tx.placementMove.findMany({
+    where: { type: "SALE", item, channel: { in: [channel, "ONLINE"] }, undoneAt: null, createdAt: { gte: from } },
+    select: { quantity: true, stockChange: true },
+  });
+  return Math.max(0, taken - scans.reduce((n, s) => n + s.quantity + s.stockChange, 0));
 }
 
 /** After a scan changed stock: shops, open pages and alerts. Never holds up the person scanning. */
@@ -477,7 +517,7 @@ export async function doWork(
         const alreadyLeft = a && mayHaveLeft ? await pickLeftBoxes(tx, item, a.name, mayHaveLeft) : 0;
         if (a) await addUnits(tx, item, a, alreadyLeft - quantity);
         if (b) await addUnits(tx, item, b, quantity);
-        const stockChange = counts ? await stockOfScan(tx, params, { type, item, quantity, channel, groupId: id, problems }) : 0;
+        const stockChange = counts ? await stockOfScan(tx, params, { type, item, quantity, channel, groupId: id, alreadyLeft, problems }) : 0;
         if (stockChange < 0 && !a) await dropSold(tx, item, stockChange);
         await logMove(tx, params, { type, item, from: a?.name, to: b?.name, quantity, groupId: id, reference, alreadyLeft, channel, stockChange, ...who });
       }

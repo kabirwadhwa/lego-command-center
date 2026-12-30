@@ -59,7 +59,7 @@ describe("scans change stock everywhere", () => {
     await prisma.marketplaceListing.deleteMany({ where: { externalListingId: VAR } });
     await prisma.shopifyStoreVariant.deleteMany();
     await prisma.shopifyStockPending.deleteMany();
-    await prisma.integrationSync.deleteMany({ where: { id: { in: ["shopify", "live"] } } });
+    await prisma.integrationSync.deleteMany({ where: { id: { in: ["shopify", "live", "stock-pause"] } } });
     await prisma.catalogCache.deleteMany({ where: { OR: [{ key: { startsWith: "search:ean:" } }, { key: SET }] } });
     await prisma.purchaseItem.deleteMany({ where: { purchase: { source: "SHEET" } } });
     await prisma.purchase.deleteMany({ where: { source: "SHEET" } });
@@ -188,6 +188,26 @@ describe("scans change stock everywhere", () => {
     await work("SALE", 1, "ONLINE");
     await send();
     expect([shop.qty, bol.amount]).toEqual([2, 4]);
+  });
+
+  test("while stock is changed by hand, a scanned shop sale takes it off, unless the order did before", async () => {
+    await work("ARRIVED", 5, undefined, { inSheet: true });
+    shop.qty = 4; // an order that is read before the pause, and fetched after it
+    await runShopifyStoreSync();
+    expect(await ours()).toBe(10);
+    await prisma.integrationSync.create({ data: { id: "stock-pause", lastSyncAt: new Date() } });
+    expect((await getHouseState()).byHand).toBe(true);
+    await work("SALE", 1, "SHOPIFY");
+    expect(await ours()).toBe(10);
+    await work("SALE", 1, "SHOPIFY");
+    expect(await ours()).toBe(9);
+    await work("SALE", 1, "BOL");
+    expect(await ours()).toBe(8);
+    await undoLast();
+    expect(await ours()).toBe(9);
+    await work("SALE", 1, "ONLINE");
+    await work("SALE", 1, "DIRECT");
+    expect(await ours()).toBe(8);
   });
 
   test("a shop never goes below zero, and undo gives back only what it took", async () => {

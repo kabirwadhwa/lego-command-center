@@ -91,7 +91,7 @@ describe("runBolSync (mocked bol API)", () => {
     await prisma.saleItem.deleteMany({ where: { sale: BOL } });
     await prisma.sale.deleteMany({ where: BOL });
     await prisma.marketplaceEvent.deleteMany({ where: { marketplaceId: "BOL" } });
-    await prisma.integrationSync.deleteMany({ where: { id: "bol" } });
+    await prisma.integrationSync.deleteMany({ where: { id: { in: ["bol", "stock-pause"] } } });
     await prisma.alert.deleteMany({ where: { message: { startsWith: "bol " } } });
     await prisma.user.deleteMany({ where: { email: "bol-push@test.local" } });
   };
@@ -178,6 +178,25 @@ describe("runBolSync (mocked bol API)", () => {
     await runBolSync(client());
     expect((await prisma.sale.findFirstOrThrow({ where: { externalOrderId: "BOLT-1" } })).status).toBe("CANCELLED");
     expect(await stock()).toBe(8);
+  });
+
+  it("while stock is changed by hand, orders and notifications go on but stock stays, also afterwards", async () => {
+    const before = await stock();
+    await prisma.integrationSync.create({ data: { id: "stock-pause", lastSyncAt: new Date() } });
+    orders = [order({ orderId: "BOLT-HAND" })];
+    expect(await runBolSync(client())).toMatchObject({ salesCreated: 1, stockWaiting: 0 });
+    expect(pushed()).toEqual(["New bol order: €100.00"]);
+    expect(await stock()).toBe(before);
+
+    await prisma.integrationSync.delete({ where: { id: "stock-pause" } });
+    await runBolSync(client());
+    expect(await stock()).toBe(before);
+    orders = [order({ orderId: "BOLT-HAND" }, { quantityCancelled: 2 })];
+    await runBolSync(client());
+    expect(await stock()).toBe(before);
+    orders = [order({ orderId: "BOLT-AFTER" })];
+    await runBolSync(client());
+    expect(await stock()).toBe(before! - 2);
   });
 
   it("the schedule reads every 30 minutes", async () => {

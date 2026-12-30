@@ -21,6 +21,7 @@ import {
   lockedQuantity,
   markLiveChange,
   moveCompanyStock,
+  stockPausedSince,
 } from "@/services/marketplace/shopifyStock";
 import { isSold, matchSets } from "@/services/catawiki/ordersFile";
 
@@ -43,6 +44,7 @@ interface Effect {
   want: Units; // units to take off, without those the sheet already took
   took: Units; // units really taken off
   shop: Units; // units somebody already took off on Shopify by hand
+  byHand?: true; // read while automatic changes were paused: people take care of this sale
 }
 
 export interface PlanLine {
@@ -143,9 +145,18 @@ async function plan(tx: Tx) {
   const updates = new Map<Sold, Effect | null>();
   const current = (r: Sold) => (updates.has(r) ? updates.get(r)! : r.old);
 
+  // While stock is changed by hand, sales are only marked as seen. They stay a person's work afterwards.
+  const paused = !!(await stockPausedSince(tx));
+  for (const r of read) {
+    if ((paused && !r.old) || (r.old && r.old.sets !== r.sets && (paused || r.old.byHand))) {
+      updates.set(r, { sets: r.sets, want: {}, took: {}, shop: {}, byHand: true });
+    }
+  }
+  if (paused) return { company, updates, lines: [], moves };
+
   // 1. Sales that fell through, or whose set was corrected: put back what they took.
   for (const r of read) {
-    if (!r.old || r.old.sets === r.sets) continue;
+    if (!r.old || r.old.byHand || r.old.sets === r.sets) continue;
     for (const [id, n] of Object.entries(r.old.took)) if (info.has(id)) move(r.channel, id, n);
     updates.set(r, null);
   }

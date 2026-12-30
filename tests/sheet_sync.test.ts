@@ -67,6 +67,7 @@ describe("runSheetSync", () => {
   async function clean() {
     const variants = await prisma.productVariant.findMany({ where: { sku: { in: SETS.map(sheetSku) } } });
     const ids = variants.map((v) => v.id);
+    await prisma.integrationSync.deleteMany({ where: { id: "stock-pause" } });
     await prisma.purchaseItem.deleteMany({ where: { purchase: { source: "SHEET" } } });
     await prisma.purchase.deleteMany({ where: { source: "SHEET" } });
     await prisma.inventoryTransaction.deleteMany({ where: { productVariantId: { in: ids } } });

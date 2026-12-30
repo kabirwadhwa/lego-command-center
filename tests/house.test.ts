@@ -47,6 +47,7 @@ describe("3D house", () => {
   const count = (location: string, items: [string, number][], whole = true) => countPlace({ ...actor, location, items, whole });
 
   beforeEach(async () => {
+    await prisma.integrationSync.deleteMany({ where: { id: "stock-pause" } });
     await clean();
     companyId = (await prisma.inventoryAccount.findFirstOrThrow({ where: { type: "COMPANY" } })).id;
     expect(await importHousePlan({ ...actor, plan })).toEqual({ locations: 2, created: 2 });

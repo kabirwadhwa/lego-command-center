@@ -1,5 +1,6 @@
 import Link from "next/link";
 import prisma from "@/lib/prisma";
+import StockPaused from "@/components/StockPaused";
 import { checkRole } from "@/lib/auth";
 import { UserRole, MarketplaceType } from "@prisma/client";
 import { shopifyEnvConfigured } from "@/services/marketplace/factory";
@@ -88,6 +89,8 @@ export default async function ShopifyStorePage() {
           </p>
         </div>
       </div>
+
+      <StockPaused />
 
       {!configured ? (
         <div className="max-w-2xl rounded-xl border border-amber-500/30 bg-amber-500/10 p-5 text-sm text-amber-200">

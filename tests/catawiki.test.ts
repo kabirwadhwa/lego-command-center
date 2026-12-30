@@ -138,6 +138,7 @@ describe("import into the database", () => {
   let company = "";
 
   beforeAll(async () => {
+    await prisma.integrationSync.deleteMany({ where: { id: "stock-pause" } });
     await clean();
     for (const s of SETS) {
       await prisma.product.upsert({ where: { setNumber: s }, update: {}, create: { setNumber: s, name: `Test ${s}`, theme: "T", variants: { create: { sku: `LGO-${s}-NEW_SEALED` } } } });

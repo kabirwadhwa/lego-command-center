@@ -1,4 +1,5 @@
 import { outgoingUnits, shortChannelSets, waitingChannelStock } from "@/services/marketplace/channelStock";
+import StockPaused from "./StockPaused";
 import StockApprovalButton from "./StockApprovalButton";
 
 /** What Catawiki and bol sales still have to do to our stock, and the sets that need a count. */
@@ -8,6 +9,7 @@ export default async function ChannelStock() {
   const muted = "text-sm text-slate-600 dark:text-slate-400";
   return (
     <>
+      <StockPaused />
       {waiting.length > 0 && (
         <section className={card}>
           <div className="flex flex-wrap items-start justify-between gap-4">

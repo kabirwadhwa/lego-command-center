@@ -34,6 +34,18 @@ export async function lockStockSources(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(727401)`;
 }
 
+/** While this row exists (its `lastSyncAt` is the start), people change our stock by hand and nothing else does. */
+export const PAUSE_ID = "stock-pause";
+export const SHEET_PAUSED = "Automatic stock changes are paused, so the Google Sheet is not read. Nothing was changed.";
+
+/**
+ * Since when stock is only changed by hand, or null. Orders are still read. What a shop or the sheet
+ * reports meanwhile is never applied later: the person who changed the stock already counted it.
+ */
+export async function stockPausedSince(db: Tx | typeof prisma = prisma): Promise<Date | null> {
+  return (await db.integrationSync.findUnique({ where: { id: PAUSE_ID } }))?.lastSyncAt ?? null;
+}
+
 export async function canonicalAccount(tx: Tx, type: "COMPANY" | "PERSONAL", fallbackName: string) {
   const accounts = await tx.inventoryAccount.findMany({ where: { type, status: "ACTIVE" }, orderBy: { createdAt: "asc" } });
   if (accounts.length === 0) {
@@ -172,7 +184,7 @@ export async function applyShopifyStockChanges(tx: Tx, changes: ShopifyStockChan
   const byVariant = new Map<string, number>();
   for (const c of changes) byVariant.set(c.productVariantId, (byVariant.get(c.productVariantId) ?? 0) + c.to - c.from);
   const moved = [...byVariant].filter(([, delta]) => delta !== 0);
-  if (moved.length === 0) return { applied: 0, problems: [] };
+  if (moved.length === 0 || (await stockPausedSince(tx))) return { applied: 0, problems: [] };
 
   const company = await canonicalAccount(tx, "COMPANY", "Vervliet Enterprises");
   const problems: StockProblem[] = [];

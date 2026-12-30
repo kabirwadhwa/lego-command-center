@@ -116,7 +116,7 @@ describe("Shopify live, end to end with a fake store", () => {
     await prisma.marketplaceListing.deleteMany({ where: { externalListingId: { startsWith: "gid://" } } });
     await prisma.shopifyStoreVariant.deleteMany({});
     await prisma.shopifyStockPending.deleteMany({});
-    await prisma.integrationSync.deleteMany({ where: { id: { in: ["shopify", "live", "shopify-catch-up"] } } });
+    await prisma.integrationSync.deleteMany({ where: { id: { in: ["shopify", "live", "shopify-catch-up", "stock-pause"] } } });
     await prisma.purchaseItem.deleteMany({ where: { purchase: { source: "SHEET" } } });
     await prisma.purchase.deleteMany({ where: { source: "SHEET" } });
     if (v) {
@@ -238,6 +238,27 @@ describe("Shopify live, end to end with a fake store", () => {
     expect(await checkRecentOrders()).toBe(1);
     expect(await ours()).toBe(10);
     expect(await checkRecentOrders()).toBe(0);
+  });
+
+  it("while stock is changed by hand, neither Shopify nor the sheet moves it, also afterwards", async () => {
+    await prisma.integrationSync.create({ data: { id: "stock-pause", lastSyncAt: new Date() } });
+    store.qty = 4;
+    store.orders = [order()];
+    await notify("orders/create", { id: 9100 });
+    await stockChanged();
+    await runShopifyStoreSync();
+    expect(await ours()).toBe(11);
+    expect(await prisma.sale.count({ where: { externalOrderId: ORDER } })).toBe(1);
+    expect(push.mock.calls.filter(([m]) => m.title.startsWith("New Shopify order"))).toHaveLength(1);
+    await expect(sheet(9)).rejects.toThrow("paused");
+    expect(await ours()).toBe(11);
+
+    await prisma.integrationSync.delete({ where: { id: "stock-pause" } });
+    await runShopifyStoreSync();
+    expect(await ours()).toBe(11);
+    store.qty = 3;
+    await stockChanged();
+    expect(await ours()).toBe(10);
   });
 
   it("a cancelled order puts the unit back", async () => {

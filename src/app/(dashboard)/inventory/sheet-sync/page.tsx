@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import StockTabs from "@/components/StockTabs";
+import StockPaused from "@/components/StockPaused";
 import SheetSyncClient from "@/components/SheetSyncClient";
 import { serviceAccountEmail } from "@/services/sheetSync/sources";
 import type { SyncSummary } from "@/services/sheetSync/applySync";
@@ -35,6 +36,7 @@ export default async function SheetSyncPage() {
           <StockTabs />
         </div>
       </div>
+      <StockPaused />
       <SheetSyncClient
         canAdmin={user.role === "ADMIN"}
         serviceEmail={serviceAccountEmail()}

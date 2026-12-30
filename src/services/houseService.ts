@@ -9,7 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { DomainError } from "@/lib/domainError";
 import { plainCode } from "@/lib/scanCode";
 import { boxCode, isBoxBarcode, setOfBarcode } from "@/services/barcodeService";
-import { ApiError, type ApiErrorCode, apiKey } from "@/services/pricing/setFacts/brickEconomyClient";
+import { ApiError, type ApiErrorCode, apiKey, fetchUsage } from "@/services/pricing/setFacts/brickEconomyClient";
 import { prismaFactsStore } from "@/services/pricing/setFacts/catalogCache";
 import { lookupSet } from "@/services/pricing/setFacts/setFactsService";
 import {
@@ -763,20 +763,40 @@ async function catalogueName(setNumber: string): Promise<{ name: string | null; 
   return { name, later: /daily quota/.test(why) ? "QUOTA_EXCEEDED" : /per-minute/.test(why) ? "RATE_LIMITED" : "HTTP" };
 }
 
-/** Sets that were added with their number as the name get their real name. Each set is asked once. Called every minute by the server. */
+/** Lookups a day that stay free for people who scan. */
+const KEEP_FOR_SCANS = 40;
+
+/**
+ * Sets that only have their number as the name get their real name: typed as a number in the house, or
+ * "LEGO 11378" because the Google Sheet has no name. Counted sets go first, then what is in stock.
+ * A set the catalogue does not know is asked again after a month. Called every minute by the server.
+ */
 export async function nameSets(): Promise<void> {
   if (!apiKey() || Date.now() < askAgainAt) return;
-  const sets = await prisma.$queryRaw<{ id: string; setNumber: string }[]>`
-    SELECT p."id", p."setNumber" FROM "Product" p LEFT JOIN "CatalogCache" c ON c."key" = p."setNumber"
-    WHERE p."name" = p."setNumber" AND p."setNumber" ~ '^[0-9]{4,7}$'
-      AND (c."key" IS NULL OR COALESCE(c."payload"->>'name', '') NOT IN ('', p."setNumber"))
-    ORDER BY p."createdAt" DESC LIMIT 5`;
-  for (const { id, setNumber } of sets) {
+  const sets = await prisma.$queryRaw<{ id: string; setNumber: string; name: string; cached: boolean }[]>`
+    SELECT p."id", p."setNumber", p."name", c."key" IS NOT NULL AND COALESCE(c."payload"->>'name', '') <> '' AS cached
+    FROM "Product" p LEFT JOIN "CatalogCache" c ON c."key" = p."setNumber"
+    WHERE p."name" IN (p."setNumber", 'LEGO ' || p."setNumber") AND p."setNumber" ~ '^[0-9]{4,7}$'
+      AND (c."key" IS NULL OR COALESCE(c."payload"->>'name', '') NOT IN ('', p."setNumber") OR c."fetchedAt" < NOW() - INTERVAL '30 days')
+    ORDER BY p."name" = p."setNumber" DESC,
+      EXISTS (SELECT 1 FROM "StockPlacement" s JOIN "ProductVariant" v ON v."id" = s."productVariantId" WHERE v."productId" = p."id") DESC,
+      EXISTS (SELECT 1 FROM "InventoryBalance" b JOIN "ProductVariant" v ON v."id" = b."productVariantId" WHERE v."productId" = p."id" AND b."quantity" > 0) DESC,
+      p."createdAt" DESC LIMIT 5`;
+  let free: number | null = null;
+  for (const { id, setNumber, name: old, cached } of sets) {
+    if (!cached && old !== setNumber) {
+      try {
+        free ??= (await fetchUsage()).remaining - KEEP_FOR_SCANS;
+      } catch (err) {
+        return askLater(err instanceof ApiError ? err.code : undefined);
+      }
+      if (free-- <= 0) continue;
+    }
     const { name, later } = await catalogueName(setNumber);
     if (later) return askLater(later);
-    if (!name || name === setNumber) continue;
+    if (!name || onlyNumber(name, setNumber)) continue;
     await prisma.$transaction(async (tx) => {
-      const { count } = await tx.product.updateMany({ where: { id, name: setNumber }, data: { name } });
+      const { count } = await tx.product.updateMany({ where: { id, name: old }, data: { name } });
       if (!count) return;
       await tx.auditLog.create({
         data: { actorType: ActorType.SYSTEM, actorId: "SYSTEM", actorName: "Set names", action: "NAME_PRODUCT", details: `Set ${setNumber} is now called ${name}.` },

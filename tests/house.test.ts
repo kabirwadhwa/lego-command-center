@@ -283,7 +283,9 @@ describe("3D house", () => {
     };
     let calls = 0;
     let limit = false;
+    let left = 100;
     global.fetch = (async (url: string) => {
+      if (String(url).endsWith("/usage")) return new Response(JSON.stringify({ data: { quota: 100, used: 100 - left, remaining: left } }));
       if (!String(url).includes("brickeconomy.com")) throw new Error(`unexpected ${url}`);
       if (!String(url).includes(`/set/${SET}`)) return new Response(JSON.stringify({ error: "UnknownObject" }), { status: 404 });
       calls++;
@@ -317,6 +319,18 @@ describe("3D house", () => {
       expect((await getHouseCatalog()).names).toBe(names);
       await nameSets();
       expect((await getHouseState()).names).not.toBe(names); // open pages read the new name by themselves
+      expect(await productName()).toBe("Catalogue name");
+      expect(await placed()).toEqual(before);
+
+      // From the Google Sheet without a name: looked up too, but never with the lookups kept for scanning.
+      clearSetFactsCache();
+      await prisma.catalogCache.deleteMany({ where: { key: SET } });
+      await prisma.product.update({ where: { setNumber: SET }, data: { name: `LEGO ${SET}` } });
+      left = 40;
+      await nameSets();
+      expect(await productName()).toBe(`LEGO ${SET}`);
+      left = 41;
+      await nameSets();
       expect(await productName()).toBe("Catalogue name");
       expect(await placed()).toEqual(before);
     } finally {

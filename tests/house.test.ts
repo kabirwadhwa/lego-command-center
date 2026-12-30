@@ -236,8 +236,12 @@ describe("3D house", () => {
     await adjust(-1);
     expect(await placed()).toEqual({ [`${A} set`]: 4 });
     expect((await getHouseState()).moves[0]).toMatchObject({ tp: "LEFT", a: A, n: 1 });
-    await adjust(-2); // stock says zero
-    expect(await placed()).toEqual({});
+    await adjust(-2); // stock says zero, but two more boxes were counted
+    expect(await placed()).toEqual({ [`${A} set`]: 2 });
+    await count(B, [[item, 3]]);
+    await adjust(1);
+    await adjust(-1); // unknown which place it left: nothing counted is lost
+    expect(await placed()).toEqual({ [`${A} set`]: 2, [`${B} set`]: 3 });
   });
 
   test("a brown carton counts as the sets inside it, also when scanned before its code was known", async () => {

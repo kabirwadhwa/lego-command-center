@@ -6,7 +6,7 @@ const lee=(k,d)=>{try{return JSON.parse(localStorage[k])??d}catch{return d}},gra
 const MODOS=['menu','inv','con','ing','col','ven','res','mov','enr'];
 let tab='casa',sel=null,vuelta=null,filtro='todos',busca='',fMov=null,fSug='',filLoc='',pega=null;
 let son=lee('bwSon',true);
-let ped=lee('bwPedido',{}),modoE=lee('bwModo','menu'),inv=lee('bwInv',null),colaI=lee('bwCola',[]),falloI=false,segura=0,eco=null,desconocido=null,elige=null,cam=null;
+let ped=lee('bwPedido',{}),modoE=lee('bwModo','menu'),inv=lee('bwInv',null),colaI=lee('bwCola',[]),falloI=false,segura=0,eco=null,desconocido=null,ext=false,elige=null,cam=null;
 const locs=()=>E.locs,L=id=>E.locs[id].l,corto=id=>id.slice(2),uds=id=>DB.de(id).reduce((a,[,n])=>a+n,0);
 const ESTN={Fixed:'fijo',Temporary:'temporal',Exceptional:'emergencia'};
 const donde=id=>`${hab(L(id).room)} · ${t(PL[L(id).f])}`;
@@ -83,7 +83,7 @@ escanear(){
     <form id="fcod"><label class="l" for="cod">${t(enInv()&&(!inv||inv.cam)||enG()&&g&&g.s!==pasoCajas()?'codS':'codN')}<input type="text" id="cod" placeholder="${t('codH')}" autocomplete="off" autocapitalize="characters" enterkeyhint="done" spellcheck="false"></label><div class="sug" id="scod">${sugN?filaN(sugN):''}</div></form>
   <div class="eco${eco?.mal?' mal':''}" role="status">${eco&&!(enInv()&&inv?.al&&eco.s===t('mira1'))?h(eco.s)+(eco.mas?` <button type="button" class="sec" data-mas="${h(eco.mas)}" style="margin-left:8px">${t('masUna')}</button>`:''):''}</div>
   ${elige?`<div class="nota"><b>${t('cualDe')}</b>${elige.map(i=>filaP(DB.prod(i),'data-el')).join('')}</div>`:''}
-  ${porUnir()?`<div class="nota" id="ncod"><b>${t('nuevoC',h(porUnir()))}</b><p>${t('nuevoCS')}</p><div class="cual"><input type="search" id="bv" placeholder="${t('buscaP')}" aria-label="${t('buscaP')}" autocomplete="off"><label class="l">${t('cajaDe')}<input type="number" id="bu" min="1" max="200" value="1"></label></div><div class="sug" id="sv"></div></div>`:''}
+  ${porUnir()?`<div class="nota" id="ncod"><b>${t(ext&&desconocido?'extC':'nuevoC',h(porUnir()))}</b><p>${t(ext&&desconocido?'extCS':'nuevoCS')}</p><div class="cual"><input type="search" id="bv" placeholder="${t('buscaP')}" aria-label="${t('buscaP')}" autocomplete="off"><label class="l">${t('cajaDe')}<input type="number" id="bu" min="1" max="200" value="1"></label></div><div class="sug" id="sv"></div></div>`:''}
   ${notaL()}<div class="acc">${navigator.mediaDevices?.getUserMedia?`<button class="sec" id="bcam" type="button">${t(cam?'camOff':'camara')}</button>`:''}<button class="sec" type="button" data-son="1" aria-pressed="${son}">${t(son?'sonSi':'sonNo')}</button></div><div id="vcam"></div>`;
   if($('aqui')){$('aqui').append($('fcod'));const e=document.querySelector('#cuerpo .eco[role]');if(e)$('aqui').append(e);if($('ncod'))$('aqui').append($('ncod'));if($('nluego'))$('aqui').append($('nluego'))}
   if(espReF||g?.fin&&enG())$('fcod').hidden=true;
@@ -91,7 +91,7 @@ escanear(){
   $('cod').oninput=e=>{clearTimeout(tcod);tcod=setTimeout(()=>{const v=e.target.value.trim();if($('scod'))$('scod').innerHTML=/[a-zÀ-ÿ]{3}|^\d{3,7}$/i.test(v)&&!/^\d-|^CMD/i.test(v)?(encuentra(v).slice(0,8).map(p=>filaP(p,'data-el')).join('')||(enInv()||enG()?filaN(v):'')):''},280)};trasG();
   if($('bcam'))$('bcam').onclick=()=>cam?camCierra():camAbre();if(cam)$('vcam').append(cam.v),cam.v.play();
   if($('bv')){$('bv').oninput=cualVe;$('bv').onkeydown=cualEntra}
-  if(desconocido)$('bv').focus();else if(!cam&&!TACTIL&&!espReF)$('cod').focus({preventScroll:true});
+  if(desconocido&&!(ext&&(cam||TACTIL)))$('bv').focus();else if(!cam&&!TACTIL&&!espReF)$('cod').focus({preventScroll:true});
 },
 pedidos(){
   const ls=Object.keys(ped);let o=`<h2>${t('pedT')}</h2><p class="s">${t('pedS')}</p><input type="search" id="bo" placeholder="${t('buscaP')}" aria-label="${t('buscaP')}" autocomplete="off"><div class="sug" id="so"></div>`;
@@ -171,10 +171,22 @@ function nuevoProd(){
 // un lector configurado en QWERTY escribe esto en un teclado belga AZERTY
 const BE={'$':']','&':1,'é':2,'"':3,"'":4,'(':5,'§':6,'è':7,'!':8,'ç':9,'à':0,')':'-','°':'_','?':'M',',':'M',Q:'A',A:'Q',Z:'W',W:'Z'};
 const azerty=s=>[...s].map(c=>BE[c.toLowerCase()]??BE[c.toUpperCase()]??c).join('').toUpperCase();
-// quita los prefijos que añaden algunos lectores: ]C1, y 02+GTIN+37+cantidad de las cajas GS1
-function gtin(c){let k=0;c=c.replace(/^\][A-Z]\d/i,'');const m=c.length>=16&&/^0[12](\d{14})(?:37(\d{1,4}))?/.exec(c);if(m){c=m[1];k=+m[2]||0}return{c:c.replace(/^0(?=\d{13}$)/,'').replace(/^0(?=\d{12}$)/,''),k}}
+/* Etiquetas de las cajas exteriores. La de abajo lleva 02 + código del set + 37 + cantidad; la de arriba, solo el
+   número de la propia caja (14 cifras). Cada lector añade lo suyo: ]C1 delante (al que puede faltarle el corchete,
+   porque en muchos teclados sale con AltGr), separadores invisibles o los paréntesis impresos.
+   Devuelve c: código; k: cuántos sets; cx: caja exterior (2 la de abajo, 1 la de arriba) */
+function cuantos(r){ // lo que sigue al código del set
+  for(let m;r;r=r.slice(m[0].length)){if(m=/^37(\d{1,8})(?=\x1d|$)/.exec(r))return+m[1]<=2000?+m[1]:0;if(!(m=/^(?:\x1d|1[1-7]\d{6}|20\d\d|(?:10|21|24[01])[^\x1d]*\x1d)/.exec(r)))break}return 0;
+}
+function gtin(c){
+  let s=c;if(/^\D*\(0[12]\)/.test(s))s=s.replace(/[()\s]/g,'');
+  const m=/^(?:[^\dA-Z]{0,3}[A-Z]\d)?[^\dA-Z]{0,3}0([12])(\d{14})(.*)$/is.exec(s);
+  let k=0,cx=0;if(m&&digito(m[2])){c=m[2];k=cuantos(m[3]);cx=m[1]==='2'?2:0}
+  else{const x=/^(?:[^\dA-Z]{0,3}[A-Z]\d)?[^\dA-Z]{0,2}(\d{8}|\d{12,14})$/i.exec(s);if(x&&x[1]!==c&&digito(x[1]))c=x[1];if(/^\d{14}$/.test(c)&&digito(c))cx=1}
+  return{c:c.replace(/^0(?=\d{13}$)/,'').replace(/^0(?=\d{12}$)/,''),k,cx};
+}
 function resuelve(c0){
-  const g=gtin(c0.trim()),g2=gtin(azerty(c0.trim())),c=/^\d{8,14}$/.test(g2.c)?g2.c:g.c,o=resuelve1(c);if(!o.l&&(g2.k||g.k)>1)o.k=g2.k||g.k;else if(o.p&&DB.trae(c)>1)o.k=DB.trae(c);return o;
+  const g=gtin(c0.trim()),g2=gtin(azerty(c0.trim())),b=/^\d{8,14}$/.test(g2.c)?g2:g,c=b.c,o=resuelve1(c);if(!o.l&&b.k>1)o.k=b.k;else if(o.p&&DB.trae(c)>1)o.k=DB.trae(c);if(!o.l&&!b.k)o.cx=b.cx;return o;
 }
 function resuelve1(c){
   for(const s of[c.trim().toUpperCase(),azerty(c.trim())]){
@@ -424,13 +436,13 @@ function nombra(c,p,u=1){
 }
 // el cuadrado de LEGO (DataMatrix) es un código interno, distinto en cada caja: ni se cuenta ni se une a un set
 const digito=c=>[...c].reverse().reduce((a,d,i)=>a+d*(i%2?3:1),0)%10===0;
-const interno=s=>/^\d+$/.test(s)?s.length>14||s.length>11&&!digito(s):s.length>4&&/\d/.test(s)&&!/[A-ZÀ-Ý]{3}/.test(s);
+const interno=s=>/^\d+$/.test(s)?s.length>14||s.length>8&&s.length<12||s.length>11&&!digito(s):s.length>4&&/\d/.test(s)&&!/[A-ZÀ-Ý]{3}/.test(s);
 // un lector puede leer dos veces la misma etiqueta: lo repetido en menos de 1 s no cuenta y se avisa
 const REPE=1000;let ulC='',ulT=0;
 function repetido(c){const k=c.trim().toUpperCase(),n=Date.now(),si=k===ulC&&n-ulT<REPE;ulC=k;ulT=n;return si&&!/^(CMD-|USR-)/.test(azerty(k))&&!/^(CMD-|USR-)/.test(k)&&!/^\d{1,2}$/.test(k)}
 async function codigo(c){
   if(!c.trim()||credencial(c))return;sugN='';
-  if(tab==='escanear'&&repetido(c)){const p=resuelve(c).p||(inv?.ult&&DB.sinId(inv.ult)?inv.ult:'');suena('doble');eco={s:t('repe'),mas:p&&(enInv()&&inv?.ult===p||enG()&&g?.ult===p)?p:''};if(modoE==='menu'||modoE==='con')return;return V.escanear()}const m=MANDO[c.trim().toUpperCase()]||MANDO[azerty(c.trim())];desconocido=null;
+  if(tab==='escanear'&&repetido(c)){const p=resuelve(c).p||(inv?.ult&&DB.sinId(inv.ult)?inv.ult:'');suena('doble');eco={s:t('repe'),mas:p&&(enInv()&&inv?.ult===p||enG()&&g?.ult===p)?p:''};if(modoE==='menu'||modoE==='con')return;return V.escanear()}const m=MANDO[c.trim().toUpperCase()]||MANDO[azerty(c.trim())];desconocido=null;ext=false;
   if(enInv()||enG()){
     const x=/^(?:CMD-X)?(\d{1,2})$/.exec(c.trim().toUpperCase())||/^CMD-X(\d{1,2})$/.exec(azerty(c.trim()));if(x&&+x[1])return enG()?cantidadG(+x[1]):cantidadI(+x[1]);
     if(m==='des'&&enG()&&g)return deshaceG();
@@ -449,6 +461,8 @@ async function codigo(c){
   }
   elige=r.el||null;if(r.el){eco=null;suena('nuevo');return V.escanear()}
   if(r.no&&interno(r.no))return di(t('internoL'),1);
+  // el código de arriba de una caja exterior no dice qué set trae: no se cuenta, se pide el de abajo
+  if(r.no&&r.cx===1&&(enInv()||enG())){desconocido=r.no;ext=true;eco=null;suena('mal');return V.escanear()}
   if(r.no&&(enInv()||enG()&&g.t==='col')&&/^\d{8,14}$/.test(r.no)){
     // se cuenta ya; el nombre llega en cuanto se encuentra
     const k='e'+r.no;DB.reconoce(r.no).then(p=>{if(p)nombra(r.no,p);if(tab==='escanear'&&!$('cod')?.value&&!$('bv')?.value)V.escanear()});
@@ -460,19 +474,43 @@ async function codigo(c){
   if(r.no&&/^\d{12,13}$/.test(r.no)){eco={s:t('buscandoC')};if(tab==='escanear')V.escanear();const p=await DB.reconoce(r.no);if(p){await conProd(p);if(r.k)enG()&&cantidadG(r.k);return}}
   if(r.no){if(!/^[\w-]{3,40}$/.test(r.no)||/^\d-[A-Z]/.test(r.no))return di(t('nada'),1);desconocido=r.no;eco=null;suena('mal');return V.escanear()}
   await conProd(r.p);if(r.k)enInv()?cantidadI(r.k):enG()&&cantidadG(r.k);
+  else if(r.cx&&enInv()&&inv?.ult===r.p){eco={s:t('extUno')};V.escanear()}
 }
 async function conProd(p){return enInv()?cajaI(p):enG()?cajaG(p):abreProd(p)}
 // el lector escribe como un teclado: vale desde cualquier pantalla
-let buf='',ult=0;addEventListener('keydown',e=>{
-  if(/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.ctrlKey||e.metaKey||e.altKey)return;const n=e.timeStamp;if(n-ult>120)buf='';ult=n;
+let buf='',ult=0; // con Bluetooth hay pausas dentro de un código largo
+addEventListener('keydown',e=>{
+  if(/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.ctrlKey||e.metaKey||e.altKey)return;const n=e.timeStamp;if(n-ult>500)buf='';ult=n;
   if(e.key==='Enter'){if(buf.length>4){e.preventDefault();const c=buf;buf='';if(credencial(c)||!$('quien').hidden)return;if(tab!=='escanear')ir('escanear');codigo(c)}}else if(e.key.length===1)buf+=e.key});
-function camCierra(){if(!cam)return;clearInterval(cam.i);cam.z?.reset();cam.s.getTracks().forEach(x=>x.stop());cam=null;if(tab==='escanear')V.escanear()}
+function camCierra(){if(!cam)return;clearTimeout(cam.i);cam.s.getTracks().forEach(x=>x.stop());cam=null;if(tab==='escanear')V.escanear()}
 async function camAbre(){
-  let s;try{s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}})}catch{return di(t('camNo'),1)}
-  const v=document.createElement('video');v.muted=v.playsInline=true;v.srcObject=s;cam={v,s};V.escanear();let u='',cu=0;
-  const visto=c=>{const n=Date.now();if(c===u&&n-cu<2500)return;u=c;cu=n;navigator.vibrate?.(40);codigo(c)};
-  if('BarcodeDetector'in window){const d=new BarcodeDetector();cam.i=setInterval(async()=>{try{const r=await d.detect(v);if(r[0])visto(r[0].rawValue)}catch{}},220)}
-  else{try{if(!window.ZXing)await new Promise((ok,no)=>{const x=document.createElement('script');x.src='vendor/zxing.min.js';x.onload=ok;x.onerror=no;document.head.append(x)});if(!cam)return;cam.z=new ZXing.BrowserMultiFormatReader();cam.z.decodeFromStream(s,v,r=>r&&visto(r.getText()))}catch{camCierra();di(t('camNo'),1)}}
+  let s;try{s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}})}catch{return di(t('camNo'),1)}
+  const v=document.createElement('video');v.muted=v.playsInline=true;v.srcObject=s;const yo=cam={v,s};V.escanear();
+  // una etiqueta cuenta una vez mientras siga a la vista
+  const vi=new Map();let arr='',arrT=0;
+  const visto=c=>{const n=Date.now(),a=vi.get(c)||0;vi.set(c,n);if(n-a<1500)return;navigator.vibrate?.(40);codigo(c)};
+  // con las dos etiquetas de una caja exterior a la vista vale la de abajo; la de arriba sola espera un momento
+  // la cámara a veces lee rayas a medias: un número con el dígito de control mal, o corto y desconocido, no vale
+  const fiable=c=>{const x=gtin(c).c;return!/^\d{7,}$/.test(x)||(x.length>11&&x.length<15?digito(x):!!resuelve(c).p)};
+  const elegido=T=>{
+    const n=Date.now(),L=T.filter(fiable),G=L.map(c=>[c,gtin(c)]),b=G.find(x=>x[1].cx===2||x[1].k);if(b){arr='';arrT=n;return visto(b[0])}
+    const o=G.find(x=>x[1].cx!==1);if(o)return visto(o[0]);if(!G.length)return;
+    if(n-(vi.get(G[0][0])||0)<1500)return visto(G[0][0]);if(!arr&&n-arrT<1500){arrT=n;return}if(arr!==G[0][0]){arr=G[0][0];arrT=n}else if(n-arrT>1500){arr='';arrT=0;visto(G[0][0])}
+  };
+  let lee1;
+  if('BarcodeDetector'in window){const d=new BarcodeDetector();lee1=async()=>(await d.detect(v)).map(x=>x.rawValue)}
+  else{
+    try{if(!window.ZXing)await new Promise((ok,no)=>{const x=document.createElement('script');x.src='vendor/zxing.min.js';x.onload=ok;x.onerror=no;document.head.append(x)})}catch{camCierra();return di(t('camNo'),1)}
+    // este lector da un solo código por imagen: se mira entera y luego por franjas, para ver también el de abajo
+    const Z=ZXing,l=new Z.MultiFormatReader(),z=document.createElement('canvas'),x=z.getContext('2d',{willReadFrequently:true});
+    const FR=[[0,1],...Array.from({length:12},(_,i)=>[i*.075,.175])];
+    lee1=async()=>{const w=v.videoWidth,a=v.videoHeight,R=new Set();if(!w)return[];
+      for(const[y,k]of FR){z.width=w;z.height=Math.round(a*k);x.drawImage(v,0,a*y,w,z.height,0,0,w,z.height);
+        try{R.add(l.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(z)))).getText())}catch{}
+        await new Promise(r=>setTimeout(r));if(cam!==yo)return[]}
+      return[...R]};
+  }
+  const sigue=async()=>{if(cam!==yo)return;try{const r=await lee1();if(cam===yo&&r.length)elegido(r)}catch{}yo.i=setTimeout(sigue,150)};sigue();
 }
 
 /* ---------- pedidos ---------- */
@@ -542,7 +580,10 @@ $('cuerpo').onclick=e=>{
 $('cuerpo').addEventListener('change',e=>{if(e.target.matches('.paso input'))cambia(e.target,0)});
 // los toques seguidos en + y − se juntan en un solo recuento
 const pend={};
-function cambia(i,ms){const{k,id}=i.dataset,n=Math.max(0,Math.floor(+i.value||0));
+function cambia(i,ms){
+  // el lector ha escrito en una casilla de cantidad: es una etiqueta, no un número
+  if(i.validity?.badInput){pinta();return di(t('internoL'),1)}if(/^\d{8,}$/.test(i.value)){const c=i.value;i.blur();pinta();return tab==='escanear'?codigo(c):di(t('internoL'),1)}
+  const{k,id}=i.dataset,n=Math.max(0,Math.floor(+i.value||0));
   if(k==='g'){const x=g?.it.find(y=>y[0]===id);if(x){const m=g.t==='mov'?DB.cuanto(g.a,id):1e5;if(n)x[1]=Math.min(n,m);else g.it=g.it.filter(y=>y!==x);g.ult=null;grabaG()}return ms?pinta():setTimeout(pinta)}
   if(k==='c'){const x=inv?.it.find(y=>y[0]===id);if(x){if(n)x[1]=n;else inv.it=inv.it.filter(y=>y!==x);inv.ult=null;grabaI()}return ms?pinta():setTimeout(pinta)}
   if(k==='o'){if(n>(ped[id]?.ya||0))ped[id]={...ped[id],n};else delete ped[id];grabaP();return pinta()}

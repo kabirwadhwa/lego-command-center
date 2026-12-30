@@ -164,11 +164,13 @@ export async function settlePlacements(tx: Tx, productVariantIds: string[], chan
     const item = await lockItem(tx, productVariantId);
     const placed = item.places.reduce((n, p) => n + p.quantity, 0);
     if (placed <= item.onHand) continue;
-    if (item.onHand <= 0) {
+    // Nothing left according to the stock. Boxes a person counted are really there, so those stay, except the ones sold now.
+    const counted = placed > gone && (await tx.stockLocation.count({ where: { id: { in: item.places.map((p) => p.locationId) }, countedAt: { not: null } } })) > 0;
+    if (item.onHand <= 0 && !counted) {
       await tx.stockPlacement.deleteMany({ where: { productVariantId } });
       for (const p of item.places) await logMove(tx, system, { type: "LEFT", item: productVariantId, from: p.name, quantity: p.quantity });
     } else if (item.places.length === 1) {
-      const quantity = Math.min(placed - item.onHand, gone);
+      const quantity = Math.min(placed - Math.max(0, item.onHand), gone);
       await changePlacement(tx, item, item.places[0].locationId, -quantity);
       await logMove(tx, system, { type: "LEFT", item: productVariantId, from: item.places[0].name, quantity });
     } else continue;
